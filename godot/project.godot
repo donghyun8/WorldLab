@@ -1,0 +1,14 @@
+; WorldLab Spike A. Only the observer has a window.
+config_version=5
+
+[application]
+config/name="WorldLab | Spike A"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=800
+window/size/viewport_height=540
+
+[rendering]
+renderer/rendering_method="mobile"
+environment/defaults/default_clear_color=Color(0.046, 0.065, 0.10, 1)

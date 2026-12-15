@@ -1,0 +1,441 @@
+{
+  "scene_revision": 1,
+  "timestep_ns": 2000000,
+  "gravity_m_s2": [
+    0,
+    0,
+    0
+  ],
+  "preview": {
+    "position_m": [
+      0.125,
+      -0.25,
+      0.75
+    ],
+    "target_m": [
+      1.125,
+      -0.25,
+      0.75
+    ]
+  },
+  "objects": [
+    {
+      "id": "globe",
+      "role": "Static Collision",
+      "shape": "sphere",
+      "size_m": [
+        0.38
+      ],
+      "position_m": [
+        2.535,
+        0.341,
+        1.292
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "instance_id": 2049,
+      "color": "dd7449"
+    },
+    {
+      "id": "drum",
+      "role": "Static Collision",
+      "shape": "cylinder",
+      "size_m": [
+        0.326,
+        0.66
+      ],
+      "position_m": [
+        2.346,
+        -0.843,
+        1.24
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "instance_id": 65535,
+      "color": "60ab9c",
+      "material": [
+        0.28,
+        0.65
+      ]
+    },
+    {
+      "id": "ramp",
+      "role": "Static Collision",
+      "shape": "plane",
+      "size_m": [
+        1.15,
+        1.04
+      ],
+      "position_m": [
+        3.35,
+        0.577,
+        0.084
+      ],
+      "quat_xyzw": [
+        0,
+        -0.6,
+        0,
+        0.8
+      ],
+      "instance_id": 10001,
+      "color": "426687"
+    },
+    {
+      "id": "rock",
+      "role": "Static Collision",
+      "shape": "mesh",
+      "position_m": [
+        2.565,
+        -0.804,
+        0.229
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "instance_id": 256,
+      "color": "e9b560",
+      "vertices_m": [
+        [
+          -0.28,
+          0.04,
+          0.38
+        ],
+        [
+          0.17,
+          0.39,
+          -0.17
+        ],
+        [
+          -0.18,
+          -0.29,
+          -0.31
+        ],
+        [
+          0.33,
+          -0.16,
+          0.11
+        ]
+      ],
+      "triangles": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          0,
+          3,
+          1
+        ],
+        [
+          0,
+          2,
+          3
+        ],
+        [
+          1,
+          3,
+          2
+        ]
+      ],
+      "material": [
+        0.35,
+        0.3
+      ]
+    },
+    {
+      "id": "slider",
+      "material": [],
+      "instance_id": 7,
+      "role": "Interactive",
+      "shape": "box",
+      "position_m": [
+        1.725,
+        -0.65,
+        0.75
+      ],
+      "size_m": [
+        0.032,
+        0.203,
+        0.162
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "ff00ff",
+      "mass_kg": 0.25,
+      "omega_local_rad_s": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "floor",
+      "instance_id": 2,
+      "role": "Static Collision",
+      "shape": "box",
+      "position_m": [
+        3.1,
+        -0.25,
+        -0.43
+      ],
+      "size_m": [
+        4,
+        6,
+        0.1
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "778491"
+    },
+    {
+      "id": "wall",
+      "instance_id": 3,
+      "role": "Static Collision",
+      "shape": "box",
+      "position_m": [
+        4.84,
+        -0.25,
+        1.14
+      ],
+      "size_m": [
+        0.1,
+        6.8,
+        3.2
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "667789"
+    },
+    {
+      "id": "bench",
+      "instance_id": 4,
+      "role": "Static Collision",
+      "shape": "box",
+      "position_m": [
+        2.86,
+        -0.25,
+        0.846
+      ],
+      "size_m": [
+        1.3,
+        2.4,
+        0.08
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "be9168"
+    },
+    {
+      "id": "stand",
+      "instance_id": 5,
+      "role": "Static Collision",
+      "shape": "box",
+      "position_m": [
+        2.86,
+        0.84,
+        0.22
+      ],
+      "size_m": [
+        0.85,
+        0.1,
+        1.21
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "576070"
+    },
+    {
+      "id": "upright",
+      "instance_id": 6,
+      "role": "Static Collision",
+      "shape": "box",
+      "position_m": [
+        2.86,
+        -1.34,
+        0.22
+      ],
+      "size_m": [
+        0.85,
+        0.1,
+        1.21
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "576070"
+    },
+    {
+      "id": "case",
+      "instance_id": 8,
+      "role": "Static Collision",
+      "shape": "box",
+      "position_m": [
+        3.03,
+        -0.1,
+        1.16
+      ],
+      "size_m": [
+        0.31,
+        0.51,
+        0.54
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "64829f"
+    },
+    {
+      "id": "cover",
+      "instance_id": 9,
+      "role": "Static Collision",
+      "shape": "box",
+      "position_m": [
+        3.03,
+        -0.1,
+        1.46
+      ],
+      "size_m": [
+        0.32,
+        0.54,
+        0.06
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "99c8de"
+    },
+    {
+      "id": "panel",
+      "instance_id": 10,
+      "role": "Visual Only",
+      "shape": "box",
+      "position_m": [
+        4.64,
+        -0.2,
+        1.93
+      ],
+      "size_m": [
+        0.06,
+        2.28,
+        0.81
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "33465d"
+    },
+    {
+      "id": "stripe",
+      "instance_id": 11,
+      "role": "Visual Only",
+      "shape": "box",
+      "position_m": [
+        4.59,
+        -0.19,
+        2.22
+      ],
+      "size_m": [
+        0.03,
+        2.21,
+        0.06
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "74c2be"
+    },
+    {
+      "id": "rail",
+      "instance_id": 12,
+      "role": "Visual Only",
+      "shape": "box",
+      "position_m": [
+        4.58,
+        1.57,
+        1.79
+      ],
+      "size_m": [
+        0.06,
+        0.09,
+        1.84
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "acbbc0"
+    },
+    {
+      "id": "trim",
+      "instance_id": 13,
+      "role": "Visual Only",
+      "shape": "box",
+      "position_m": [
+        4.58,
+        -1.96,
+        1.79
+      ],
+      "size_m": [
+        0.06,
+        0.09,
+        1.84
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "color": "acbbc0"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "studio":"studio.json",
+  "assembly":"dofbot",
+  "clear":["sample_13","drum_14","brick_15","spinner","arm_mockup_16"],
+  "support":"target_12",
+  "offset_xy_m":[0,-0.10],
+  "scene_revision":3
+}

@@ -1,0 +1,32 @@
+{
+  "studio": "studio.json",
+  "robot": {
+    "id":"bench2r", "version":"1.0", "base_m":[-2.85,0.56,0.83],
+    "links":[
+      {"id":"upper","offset":[0,0,0],"joint":"shoulder","axis":[0,0,1],"limits":[-1.55,1.55],"initial":-0.45,"actuator":"drive1","kp":60,"kv":5,"torque":14,"armature":0.02},
+      {"id":"fore","offset":[0.36,0,0.085],"joint":"elbow","axis":[0,0,1],"limits":[-2.1,2.1],"initial":1.0,"actuator":"drive2","kp":24,"kv":1.2,"torque":5,"armature":0.01}
+    ],
+    "tip_m":[0.29,0,0.064],
+    "cameras":{
+      "fixed":{"parent":"base","offset":[0.48,0,1.299],"fov_deg":53.13010235415598},
+      "far":{"parent":"base","offset":[0.48,0,1.749],"fov_deg":46},
+      "mounted":{"parent":"upper","offset":[0.36,0,1.069],"fov_deg":56}
+    },
+    "parts":[
+      {"id":"plinth","instance_id":801,"parent":"base","offset":[0.31,0,-0.50],"shape":"box","size_m":[0.97,1.26,0.66],"color":"264863"},
+      {"id":"rim","instance_id":802,"parent":"base","offset":[0.31,0,-0.153],"shape":"box","size_m":[1,1.29,0.034],"color":"23b9be"},
+      {"id":"deck","instance_id":803,"parent":"base","offset":[0.31,0,-0.116],"shape":"box","size_m":[1,1.29,0.04],"color":"e3d9bd"},
+      {"id":"foot","instance_id":804,"parent":"base","offset":[0,0,-0.066],"shape":"cylinder","size_m":[0.122,0.060],"color":"213954"},
+      {"id":"beam1","instance_id":805,"parent":"upper","offset":[0.18,0,0],"shape":"box","size_m":[0.36,0.11,0.068],"color":"f79535","mass":0.65},
+      {"id":"ring1","instance_id":806,"parent":"upper","offset":[0,0,0.006],"shape":"cylinder","size_m":[0.077,0.083],"color":"efedf0"},
+      {"id":"cap1","instance_id":807,"parent":"upper","offset":[0,0,0.054],"shape":"cylinder","size_m":[0.052,0.015],"color":"2a495a"},
+      {"id":"ring2","instance_id":808,"parent":"fore","offset":[0,0,-0.01],"shape":"cylinder","size_m":[0.071,0.115],"color":"214161"},
+      {"id":"cap2","instance_id":809,"parent":"fore","offset":[0,0,0.056],"shape":"cylinder","size_m":[0.051,0.018],"color":"f99b32"},
+      {"id":"beam2","instance_id":810,"parent":"fore","offset":[0.145,0,0],"shape":"box","size_m":[0.29,0.095,0.062],"color":"26b7c3","mass":0.42},
+      {"id":"tool","instance_id":811,"parent":"fore","offset":[0.29,0,0.022],"shape":"cylinder","size_m":[0.094,0.080],"color":"253650","mass":0.10},
+      {"id":"target","instance_id":812,"parent":"fore","offset":[0.29,0,0.063],"shape":"cylinder","size_m":[0.048,0.002],"color":"ff00ff","material":[]},
+      {"id":"indexA","instance_id":813,"parent":"fore","offset":[0.358,0,0.063],"shape":"cylinder","size_m":[0.018,0.002],"color":"00ffff","material":[]},
+      {"id":"indexB","instance_id":814,"parent":"fore","offset":[0.29,0.066,0.063],"shape":"cylinder","size_m":[0.012,0.002],"color":"baff00","material":[]}
+    ]
+  }
+}

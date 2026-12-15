@@ -1,0 +1,726 @@
+{
+  "deck": {
+    "version": 1,
+    "semantic": "floor",
+    "source": "assets/build.py",
+    "glb": "deck.glb",
+    "sha256": "7700748908cb11010774ceaeb40d41707193f6ecd3a8051a98f0c07391e29d27",
+    "triangles": 228,
+    "bounds_m": [
+      [
+        -5.0,
+        -0.08,
+        -5.5
+      ],
+      [
+        5.0,
+        0.0835,
+        5.5
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        11,
+        10,
+        0.16
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "partition": {
+    "version": 1,
+    "semantic": "wall",
+    "source": "assets/build.py",
+    "glb": "partition.glb",
+    "sha256": "40209035a93fd935521dbd6f8f74005220a1f0167004861f9179b041ef7e7ca5",
+    "triangles": 48,
+    "bounds_m": [
+      [
+        -5.0,
+        -2.4,
+        -0.09
+      ],
+      [
+        5.0,
+        2.4,
+        0.195
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.18,
+        10,
+        4.8
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "side": {
+    "version": 1,
+    "semantic": "wall",
+    "source": "assets/build.py",
+    "glb": "side.glb",
+    "sha256": "061fab6518475febda2d3bd210c157194935277209700bc149bf1883c1e2b399",
+    "triangles": 24,
+    "bounds_m": [
+      [
+        -5.375,
+        -2.4,
+        -0.09
+      ],
+      [
+        5.375,
+        2.4,
+        0.14
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.18,
+        10.75,
+        4.8
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "gantry": {
+    "version": 1,
+    "semantic": "structure",
+    "source": "assets/build.py",
+    "glb": "gantry.glb",
+    "sha256": "0828e53e36a469a8364789256e85f70bf5f4684d728b99855c4b163abe1fc4e8",
+    "triangles": 7956,
+    "bounds_m": [
+      [
+        -5.0,
+        0.0,
+        -5.5
+      ],
+      [
+        5.0,
+        4.845000000000001,
+        5.5
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "windows": {
+    "version": 1,
+    "semantic": "clerestory",
+    "source": "assets/build.py",
+    "glb": "windows.glb",
+    "sha256": "24ffc413b8279ca0f94050e3a4ec6be3c6d8d3e5f76531971c6fc6e33be86cdb",
+    "triangles": 3372,
+    "bounds_m": [
+      [
+        -0.135,
+        0.0,
+        -6.016
+      ],
+      [
+        0.295,
+        4.819999999999999,
+        6.016
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "courtyard": {
+    "version": 1,
+    "semantic": "exterior",
+    "source": "assets/build.py",
+    "glb": "courtyard.glb",
+    "sha256": "0c880217b919e7407573ae05e9f8060a2f0220639228fbdff46acb0890bbde70",
+    "triangles": 15324,
+    "bounds_m": [
+      [
+        -9.0,
+        -0.25,
+        -19.5
+      ],
+      [
+        9.0,
+        5.243483383273156,
+        19.5
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "wordmark": {
+    "version": 1,
+    "semantic": "sign",
+    "source": "assets/build.py",
+    "glb": "wordmark.glb",
+    "sha256": "8573cad3552d101046338d46cdac5fd5fa9a5a6ee6a02cd00b35305274876c97",
+    "triangles": 974,
+    "bounds_m": [
+      [
+        -1.7872140090910686,
+        -0.4141160630334232,
+        0.009000000000000008
+      ],
+      [
+        1.81,
+        0.4141160630334232,
+        0.061
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "bay": {
+    "version": 1,
+    "semantic": "door",
+    "source": "assets/build.py",
+    "glb": "bay.glb",
+    "sha256": "4c7f4c52375d9ffbdc701919233b53b99ca390e70cf88f89f76d5f81425f6375",
+    "triangles": 1826,
+    "bounds_m": [
+      [
+        -1.675,
+        0.0,
+        0.020000000000000004
+      ],
+      [
+        1.675,
+        2.7600000000000002,
+        0.325
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "bench": {
+    "version": 1,
+    "semantic": "workbench",
+    "source": "assets/build.py",
+    "glb": "bench.glb",
+    "sha256": "d2e967cab1f6047f25ffe0f1b5aacc7f1b87161768f1efead31de852c7d50916",
+    "triangles": 2054,
+    "bounds_m": [
+      [
+        -1.325,
+        -0.89,
+        -0.62
+      ],
+      [
+        1.325,
+        0.0525,
+        0.621
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        1.24,
+        2.65,
+        0.105
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "target": {
+    "version": 1,
+    "semantic": "calibration_mat",
+    "source": "assets/build.py",
+    "glb": "target.glb",
+    "sha256": "d27a9c2fee75c0240df5c20627a8127491b8655148fa644c912ab9e5e48e2882",
+    "triangles": 1596,
+    "bounds_m": [
+      [
+        -0.63,
+        -0.005,
+        -0.345
+      ],
+      [
+        0.63,
+        0.006500000000000001,
+        0.345
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.69,
+        1.26,
+        0.01
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "sample": {
+    "version": 1,
+    "semantic": "test_object",
+    "source": "assets/build.py",
+    "glb": "sample.glb",
+    "sha256": "d73cd179010e0f12b0ce4aed6ae183afc646e267f24a8d90692c16ff02f23eda",
+    "triangles": 156,
+    "bounds_m": [
+      [
+        -0.08000000000000002,
+        -0.08000000000000002,
+        -0.08000000000000002
+      ],
+      [
+        0.08000000000000002,
+        0.08000000000000002,
+        0.0804
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.16,
+        0.16,
+        0.16
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "drum": {
+    "version": 1,
+    "semantic": "test_object",
+    "source": "assets/build.py",
+    "glb": "drum.glb",
+    "sha256": "76247021819123d04f07d21041bf070d0a31e43c8ae9ae4f5cf10421c2765939",
+    "triangles": 128,
+    "bounds_m": [
+      [
+        -0.074,
+        -0.1,
+        -0.074
+      ],
+      [
+        0.074,
+        0.1,
+        0.074
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "cylinder",
+      "size_m": [
+        0.074,
+        0.2
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "brick": {
+    "version": 1,
+    "semantic": "test_object",
+    "source": "assets/build.py",
+    "glb": "brick.glb",
+    "sha256": "fdde6b6682f6dcf669b2ab8b24860d79ceb8a910a7a7b93604313f80d9e0c534",
+    "triangles": 108,
+    "bounds_m": [
+      [
+        -0.095,
+        -0.0415,
+        -0.0585
+      ],
+      [
+        0.095,
+        0.0415,
+        0.0585
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.117,
+        0.19,
+        0.083
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "arm_mockup": {
+    "version": 1,
+    "semantic": "display_robot",
+    "source": "assets/build.py",
+    "glb": "arm_mockup.glb",
+    "sha256": "df3e61989c5e973b0f1b7df435c82854a3e11270b0878b8b5402ed9a7aafe89f",
+    "triangles": 4416,
+    "bounds_m": [
+      [
+        -1.05,
+        0.0,
+        -0.267585962317995
+      ],
+      [
+        0.22,
+        0.9746,
+        0.632
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "sensor_head": {
+    "version": 1,
+    "semantic": "camera_prop",
+    "source": "assets/build.py",
+    "glb": "sensor_head.glb",
+    "sha256": "1c96b9d6ee89301c0f7b3cad78bf8023608d5b1ce3dfff2a5193200163f4fced",
+    "triangles": 1060,
+    "bounds_m": [
+      [
+        -0.1515,
+        0.0,
+        -0.126
+      ],
+      [
+        0.1515,
+        0.40399999999999997,
+        0.126
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "cart_mockup": {
+    "version": 1,
+    "semantic": "display_vehicle",
+    "source": "assets/build.py",
+    "glb": "cart_mockup.glb",
+    "sha256": "20b08a01c97896f1aac98119bd7e5c62764bf3dad62f8702874d193ee068c3ee",
+    "triangles": 2462,
+    "bounds_m": [
+      [
+        -0.356,
+        -0.003000000000000027,
+        -0.396
+      ],
+      [
+        0.356,
+        0.372,
+        0.40700000000000003
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "drawers": {
+    "version": 1,
+    "semantic": "storage",
+    "source": "assets/build.py",
+    "glb": "drawers.glb",
+    "sha256": "22dd254ed5023c6b4a95b8618a721d6753b97a5fe98666f5387c7d503e6f3cde",
+    "triangles": 2296,
+    "bounds_m": [
+      [
+        -0.6125,
+        -0.492,
+        -0.34
+      ],
+      [
+        0.6125,
+        0.459,
+        0.369
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.618,
+        1.18,
+        0.83
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "rack": {
+    "version": 1,
+    "semantic": "storage",
+    "source": "assets/build.py",
+    "glb": "rack.glb",
+    "sha256": "8984d011efa47902676e4d5c320221db8634eef0e2c9edc5192c765ef8bb84bf",
+    "triangles": 5698,
+    "bounds_m": [
+      [
+        -0.98,
+        -1.31,
+        -0.37
+      ],
+      [
+        0.98,
+        1.31,
+        0.37
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.74,
+        1.96,
+        2.62
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "tools": {
+    "version": 1,
+    "semantic": "tool_wall",
+    "source": "assets/build.py",
+    "glb": "tools.glb",
+    "sha256": "1b4a60683b1e4571800b9eb79002ab98aefc254d597fb64ac29c4c9255430da8",
+    "triangles": 2658,
+    "bounds_m": [
+      [
+        -1.155,
+        -0.575,
+        -0.06
+      ],
+      [
+        1.155,
+        0.575,
+        0.153
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "station": {
+    "version": 1,
+    "semantic": "terminal",
+    "source": "assets/build.py",
+    "glb": "station.glb",
+    "sha256": "a30c13837db1750b290820ace52ea660087f09ad3524376bb0840b51e0cfe7e6",
+    "triangles": 1306,
+    "bounds_m": [
+      [
+        -0.47,
+        0.0015000000000000013,
+        -0.199
+      ],
+      [
+        0.47,
+        0.665,
+        0.44100000000000006
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "fern": {
+    "version": 1,
+    "semantic": "plant",
+    "source": "assets/build.py",
+    "glb": "fern.glb",
+    "sha256": "67390362ea2785da6cbe36d7716aed0bfddf7fe58921e2aae619f12ceaad0508",
+    "triangles": 872,
+    "bounds_m": [
+      [
+        -0.43705862997884154,
+        0.0,
+        -0.3389439635426968
+      ],
+      [
+        0.40147629480061525,
+        0.9153601220900179,
+        0.3756301531158206
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "mug": {
+    "version": 1,
+    "semantic": "mug",
+    "source": "assets/build.py",
+    "glb": "mug.glb",
+    "sha256": "8f4b1f8cf72b447678b9e446f11c231c0b477792b65c58c4dcc4b518c5c9967d",
+    "triangles": 642,
+    "bounds_m": [
+      [
+        -0.077,
+        0.0,
+        -0.077
+      ],
+      [
+        0.13986772994359614,
+        0.172,
+        0.078
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "stool": {
+    "version": 1,
+    "semantic": "seat",
+    "source": "assets/build.py",
+    "glb": "stool.glb",
+    "sha256": "08f872e8027554851cfbead8a2c7735afa90b2a4354c45e112fcb6076a5f1ef0",
+    "triangles": 384,
+    "bounds_m": [
+      [
+        -0.24757016395474243,
+        -0.0036349720738547433,
+        -0.24757016395474243
+      ],
+      [
+        0.24757016395474243,
+        0.627,
+        0.24757016395474243
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "drawing": {
+    "version": 1,
+    "semantic": "poster",
+    "source": "assets/build.py",
+    "glb": "drawing.glb",
+    "sha256": "17c338545b91e9731c5ea00f62e15d07783a07c619c5056b515bbad38a5f6ce0",
+    "triangles": 794,
+    "bounds_m": [
+      [
+        -0.52,
+        -0.61,
+        -0.024
+      ],
+      [
+        0.52,
+        0.61,
+        0.0575
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "lamp": {
+    "version": 1,
+    "semantic": "task_light",
+    "source": "assets/build.py",
+    "glb": "lamp.glb",
+    "sha256": "fd74c9b7fae39015931028e177aab815bc758e29d089c890ee4ba881260e753e",
+    "triangles": 784,
+    "bounds_m": [
+      [
+        -0.165,
+        0.0,
+        -0.13
+      ],
+      [
+        0.299217675040769,
+        0.6507457149826528,
+        0.13
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  },
+  "parcel": {
+    "version": 1,
+    "semantic": "packaging",
+    "source": "assets/build.py",
+    "glb": "parcel.glb",
+    "sha256": "789245919cfa3e4ef36f65849f1d7590516312f69e6dac72100cf814c3672981",
+    "triangles": 218,
+    "bounds_m": [
+      [
+        -0.21,
+        -0.166,
+        -0.1825
+      ],
+      [
+        0.21,
+        0.1685,
+        0.184
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": {
+      "shape": "box",
+      "size_m": [
+        0.363,
+        0.42,
+        0.332
+      ]
+    },
+    "license": "WorldLab original"
+  },
+  "supplies": {
+    "version": 1,
+    "semantic": "materials",
+    "source": "assets/build.py",
+    "glb": "supplies.glb",
+    "sha256": "1534c7232bbe6bbe26c353b741b32ce8388b655f1a552c2522593d7c2a3e140d",
+    "triangles": 1020,
+    "bounds_m": [
+      [
+        -0.695,
+        -0.2055,
+        -0.181
+      ],
+      [
+        0.695,
+        0.1725,
+        0.181
+      ]
+    ],
+    "material": "studio.gdshader",
+    "texture": "labels.png",
+    "collision": null,
+    "license": "WorldLab original"
+  }
+}

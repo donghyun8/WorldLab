@@ -1,0 +1,1145 @@
+{
+  "scene_revision": 1,
+  "timestep_ns": 2000000,
+  "gravity_m_s2": [
+    0,
+    0,
+    0
+  ],
+  "preview": {
+    "position_m": [
+      -3.77,
+      0.16,
+      1.647
+    ],
+    "target_m": [
+      0.78,
+      -0.266,
+      1.22
+    ]
+  },
+  "objects": [
+    {
+      "id": "deck_0",
+      "asset": "deck",
+      "position_m": [
+        0,
+        0,
+        -0.08
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 1,
+      "role": "Static Collision"
+    },
+    {
+      "id": "partition_1",
+      "asset": "partition",
+      "position_m": [
+        5.4,
+        0,
+        2.4
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 2,
+      "role": "Static Collision"
+    },
+    {
+      "id": "partition_2",
+      "asset": "partition",
+      "position_m": [
+        -5.4,
+        0,
+        2.4
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 3,
+      "role": "Static Collision"
+    },
+    {
+      "id": "side_3",
+      "asset": "side",
+      "position_m": [
+        0,
+        -4.94,
+        2.4
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 4,
+      "role": "Static Collision"
+    },
+    {
+      "id": "gantry_4",
+      "asset": "gantry",
+      "position_m": [
+        0,
+        0,
+        0
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 5,
+      "role": "Visual Only"
+    },
+    {
+      "id": "windows_5",
+      "asset": "windows",
+      "position_m": [
+        0,
+        4.95,
+        0
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 6,
+      "role": "Visual Only"
+    },
+    {
+      "id": "courtyard_6",
+      "asset": "courtyard",
+      "position_m": [
+        0,
+        9.7,
+        0
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 7,
+      "role": "Visual Only"
+    },
+    {
+      "id": "wordmark_7",
+      "asset": "wordmark",
+      "position_m": [
+        5.305,
+        0,
+        3.39
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 8,
+      "role": "Visual Only"
+    },
+    {
+      "id": "bay_8",
+      "asset": "bay",
+      "position_m": [
+        5.3,
+        0,
+        0
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 9,
+      "role": "Visual Only"
+    },
+    {
+      "id": "bench_9",
+      "asset": "bench",
+      "position_m": [
+        -0.72,
+        -1.38,
+        0.89
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 10,
+      "role": "Static Collision"
+    },
+    {
+      "id": "bench_10",
+      "asset": "bench",
+      "position_m": [
+        4.47,
+        2.86,
+        0.89
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 11,
+      "role": "Static Collision"
+    },
+    {
+      "id": "bench_11",
+      "asset": "bench",
+      "position_m": [
+        -3.27,
+        -3.96,
+        0.89
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 12,
+      "role": "Static Collision"
+    },
+    {
+      "id": "target_12",
+      "asset": "target",
+      "position_m": [
+        -0.91,
+        -1.19,
+        0.9475
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 13,
+      "role": "Static Collision"
+    },
+    {
+      "id": "sample_13",
+      "asset": "sample",
+      "position_m": [
+        -0.97,
+        -1,
+        1.0325
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 65535,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drum_14",
+      "asset": "drum",
+      "position_m": [
+        -0.825,
+        -1.4,
+        1.0525
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 2049,
+      "role": "Static Collision"
+    },
+    {
+      "id": "brick_15",
+      "asset": "brick",
+      "position_m": [
+        -0.992,
+        -1.561,
+        0.994
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.17410813759359595,
+        0.9847265389049334
+      ],
+      "instance_id": 10001,
+      "role": "Static Collision"
+    },
+    {
+      "id": "arm_mockup_16",
+      "asset": "arm_mockup",
+      "position_m": [
+        -0.411,
+        -1.94,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 17,
+      "role": "Visual Only"
+    },
+    {
+      "id": "sensor_head_17",
+      "asset": "sensor_head",
+      "position_m": [
+        -0.42,
+        -0.454,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.23770262642713458,
+        0.9713379748520296
+      ],
+      "instance_id": 18,
+      "role": "Visual Only"
+    },
+    {
+      "id": "cart_mockup_18",
+      "asset": "cart_mockup",
+      "position_m": [
+        -0.29,
+        2.15,
+        0
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.28595222510483553,
+        0.9582438755126972
+      ],
+      "instance_id": 19,
+      "role": "Visual Only"
+    },
+    {
+      "id": "sensor_head_19",
+      "asset": "sensor_head",
+      "position_m": [
+        -0.29,
+        2.15,
+        0.374
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.28595222510483553,
+        0.9582438755126972
+      ],
+      "instance_id": 20,
+      "role": "Visual Only"
+    },
+    {
+      "id": "drawers_20",
+      "asset": "drawers",
+      "position_m": [
+        0,
+        4.41,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 21,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_21",
+      "asset": "drawers",
+      "position_m": [
+        3.6,
+        4.41,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 22,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_22",
+      "asset": "drawers",
+      "position_m": [
+        2.4,
+        4.41,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 23,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_23",
+      "asset": "drawers",
+      "position_m": [
+        1.2,
+        4.41,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 24,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_24",
+      "asset": "drawers",
+      "position_m": [
+        -1.2,
+        4.41,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 25,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_25",
+      "asset": "drawers",
+      "position_m": [
+        -2.4,
+        4.41,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 26,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_26",
+      "asset": "drawers",
+      "position_m": [
+        -3.6,
+        4.41,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 27,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_27",
+      "asset": "drawers",
+      "position_m": [
+        4.75,
+        -2.16,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 28,
+      "role": "Static Collision"
+    },
+    {
+      "id": "drawers_28",
+      "asset": "drawers",
+      "position_m": [
+        4.75,
+        -3.37,
+        0.492
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 29,
+      "role": "Static Collision"
+    },
+    {
+      "id": "rack_29",
+      "asset": "rack",
+      "position_m": [
+        1,
+        -4.33,
+        1.31
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 30,
+      "role": "Static Collision"
+    },
+    {
+      "id": "rack_30",
+      "asset": "rack",
+      "position_m": [
+        3.15,
+        -4.33,
+        1.31
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 31,
+      "role": "Static Collision"
+    },
+    {
+      "id": "rack_31",
+      "asset": "rack",
+      "position_m": [
+        -4.83,
+        -2.82,
+        1.31
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 32,
+      "role": "Static Collision"
+    },
+    {
+      "id": "rack_32",
+      "asset": "rack",
+      "position_m": [
+        -4.83,
+        2.85,
+        1.31
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 33,
+      "role": "Static Collision"
+    },
+    {
+      "id": "tools_33",
+      "asset": "tools",
+      "position_m": [
+        -3.08,
+        -4.74,
+        1.93
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 34,
+      "role": "Visual Only"
+    },
+    {
+      "id": "tools_34",
+      "asset": "tools",
+      "position_m": [
+        5.206,
+        -2.847,
+        1.87
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 35,
+      "role": "Visual Only"
+    },
+    {
+      "id": "station_35",
+      "asset": "station",
+      "position_m": [
+        4.71,
+        2.74,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 36,
+      "role": "Visual Only"
+    },
+    {
+      "id": "station_36",
+      "asset": "station",
+      "position_m": [
+        -3.52,
+        -3.94,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 37,
+      "role": "Visual Only"
+    },
+    {
+      "id": "fern_37",
+      "asset": "fern",
+      "position_m": [
+        -1.24,
+        4.36,
+        0.952
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 38,
+      "role": "Visual Only"
+    },
+    {
+      "id": "fern_38",
+      "asset": "fern",
+      "position_m": [
+        2.72,
+        4.36,
+        0.952
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 39,
+      "role": "Visual Only"
+    },
+    {
+      "id": "fern_39",
+      "asset": "fern",
+      "position_m": [
+        4.81,
+        -2.19,
+        0.952
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 40,
+      "role": "Visual Only"
+    },
+    {
+      "id": "fern_40",
+      "asset": "fern",
+      "position_m": [
+        0.63,
+        -4.37,
+        2.538
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 41,
+      "role": "Visual Only"
+    },
+    {
+      "id": "fern_41",
+      "asset": "fern",
+      "position_m": [
+        4.42,
+        3.62,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 42,
+      "role": "Visual Only"
+    },
+    {
+      "id": "fern_42",
+      "asset": "fern",
+      "position_m": [
+        -2.42,
+        -3.81,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 43,
+      "role": "Visual Only"
+    },
+    {
+      "id": "fern_43",
+      "asset": "fern",
+      "position_m": [
+        -4.7,
+        3.21,
+        2.538
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 44,
+      "role": "Visual Only"
+    },
+    {
+      "id": "mug_44",
+      "asset": "mug",
+      "position_m": [
+        -1.038,
+        -2.21,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 45,
+      "role": "Visual Only"
+    },
+    {
+      "id": "mug_45",
+      "asset": "mug",
+      "position_m": [
+        4.31,
+        2.03,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 46,
+      "role": "Visual Only"
+    },
+    {
+      "id": "stool_46",
+      "asset": "stool",
+      "position_m": [
+        -1.78,
+        -2.55,
+        0
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 47,
+      "role": "Visual Only"
+    },
+    {
+      "id": "stool_47",
+      "asset": "stool",
+      "position_m": [
+        3.53,
+        2.72,
+        0
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 48,
+      "role": "Visual Only"
+    },
+    {
+      "id": "drawing_48",
+      "asset": "drawing",
+      "position_m": [
+        5.268,
+        2.394,
+        2.12
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 49,
+      "role": "Visual Only"
+    },
+    {
+      "id": "drawing_49",
+      "asset": "drawing",
+      "position_m": [
+        -0.82,
+        -4.796,
+        2.15
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 50,
+      "role": "Visual Only"
+    },
+    {
+      "id": "lamp_50",
+      "asset": "lamp",
+      "position_m": [
+        4.71,
+        3.27,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.0,
+        1.0
+      ],
+      "instance_id": 51,
+      "role": "Visual Only"
+    },
+    {
+      "id": "lamp_51",
+      "asset": "lamp",
+      "position_m": [
+        -2.91,
+        -3.8,
+        0.943
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 52,
+      "role": "Visual Only"
+    },
+    {
+      "id": "parcel_52",
+      "asset": "parcel",
+      "position_m": [
+        -2.338,
+        4.29,
+        1.118
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 53,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_53",
+      "asset": "parcel",
+      "position_m": [
+        -4.96,
+        0.58,
+        0.166
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 54,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_54",
+      "asset": "parcel",
+      "position_m": [
+        -4.96,
+        0.58,
+        0.499
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 55,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_55",
+      "asset": "parcel",
+      "position_m": [
+        -4.96,
+        0.58,
+        0.8320000000000001
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 56,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_56",
+      "asset": "parcel",
+      "position_m": [
+        -4.96,
+        0.11999999999999994,
+        0.166
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 57,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_57",
+      "asset": "parcel",
+      "position_m": [
+        -4.96,
+        0.11999999999999994,
+        0.499
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 58,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_58",
+      "asset": "parcel",
+      "position_m": [
+        -4.96,
+        -0.3400000000000001,
+        0.166
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 59,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_59",
+      "asset": "parcel",
+      "position_m": [
+        3.72,
+        -4.32,
+        2.7
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 60,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_60",
+      "asset": "parcel",
+      "position_m": [
+        3.1500000000000004,
+        -4.32,
+        2.7
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 61,
+      "role": "Static Collision"
+    },
+    {
+      "id": "parcel_61",
+      "asset": "parcel",
+      "position_m": [
+        2.58,
+        -4.32,
+        2.7
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 62,
+      "role": "Static Collision"
+    },
+    {
+      "id": "supplies_62",
+      "asset": "supplies",
+      "position_m": [
+        -0.804,
+        -4.673,
+        1.473
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        -0.7071067811865476,
+        0.7071067811865476
+      ],
+      "instance_id": 63,
+      "role": "Visual Only"
+    },
+    {
+      "id": "supplies_63",
+      "asset": "supplies",
+      "position_m": [
+        -5.073,
+        0.04,
+        1.685
+      ],
+      "quat_xyzw": [
+        0,
+        0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "instance_id": 64,
+      "role": "Visual Only"
+    },
+    {
+      "id": "spinner",
+      "shape": "box",
+      "role": "Interactive",
+      "mass_kg": 0.12,
+      "omega_local_rad_s": [
+        0,
+        0,
+        1.7
+      ],
+      "size_m": [
+        0.112,
+        0.165,
+        0.115
+      ],
+      "position_m": [
+        -0.75,
+        -0.767,
+        1.014
+      ],
+      "color": "267abd",
+      "instance_id": 256,
+      "quat_xyzw": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "semantic": "test_object",
+      "material": [
+        0.39,
+        0.05
+      ]
+    }
+  ]
+}

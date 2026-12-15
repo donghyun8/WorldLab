@@ -1,0 +1,12 @@
+{
+ "scene_revision": 1, "timestep_ns": 2000000, "gravity_m_s2": [0,0,0],
+ "preview":{"position_m":[0.125,-0.25,0.75],"target_m":[1.125,-0.25,0.75]},
+ "objects":[
+  {"id":"globe","role":"Interactive","mass_kg":0.4,"omega_local_rad_s":[0,0,0],"shape":"sphere","size_m":[0.38],"position_m":[2.535,0.341,1.292],"quat_xyzw":[0,0,0,1],"instance_id":2049,"color":"ff0000"},
+  {"id":"drum","role":"Static Collision","shape":"cylinder","size_m":[0.326,0.66],"position_m":[2.346,-0.843,1.24],"quat_xyzw":[0,0,0,1],"instance_id":65535,"color":"00ff00"},
+  {"id":"ramp","role":"Static Collision","shape":"plane","size_m":[1.15,1.04],"position_m":[3.35,0.577,0.084],"quat_xyzw":[0,-0.6,0,0.8],"instance_id":10001,"color":"0000ff"},
+  {"id":"rock","role":"Static Collision","shape":"mesh","position_m":[2.565,-0.804,0.229],"quat_xyzw":[0,0,0,1],"instance_id":256,"color":"ffff00",
+   "vertices_m":[[-0.28,0.04,0.38],[0.17,0.39,-0.17],[-0.18,-0.29,-0.31],[0.33,-0.16,0.11]],"triangles":[[0,1,2],[0,3,1],[0,2,3],[1,3,2]]},
+  {"id":"near","role":"Static Collision","shape":"box","size_m":[0.22,0.41,0.224],"position_m":[1.638,-0.22,0.93],"quat_xyzw":[0,0,0,1],"instance_id":1,"color":"ff00ff"}
+ ]
+}

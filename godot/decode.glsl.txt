@@ -1,0 +1,38 @@
+#version 450
+layout(local_size_x=8, local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D packed_src;
+#ifdef LABEL
+layout(r16ui,set=0,binding=1) uniform writeonly uimage2D target;
+#else
+layout(r32f,set=0,binding=1) uniform writeonly image2D target;
+#endif
+
+#ifdef FINDER
+layout(rgba8,set=0,binding=2) uniform writeonly image2D display_map;
+#endif
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target)))) return;
+    vec3 v = texelFetch(packed_src, p, 0).rgb;
+#ifdef LABEL
+    uvec2 bytes = uvec2(round(v.rg * 256.0));
+    uint id = bytes.r | (bytes.g << 8u);
+    imageStore(target, p, uvec4(id));
+#ifdef FINDER
+    vec3 rgb=vec3((uvec3(id)*uvec3(73u,137u,191u))%251u)/250.0;
+    imageStore(display_map,p,vec4(id==0u ? vec3(0) : .17+.83*rgb,1));
+#endif
+#else
+    uvec3 parts = uvec3(round(v * 2048.0));
+    uint bits = parts.r | (parts.g << 11u) | (parts.b << 22u);
+    float z=uintBitsToFloat(bits);
+    imageStore(target, p, vec4(z));
+#ifdef FINDER
+    float d=clamp(z/10.,0.,1.);
+    vec3 rgb=mix(vec3(1.,.66,.16),vec3(.03,.76,.77),smoothstep(0.,.4,d));
+    rgb=mix(rgb,vec3(.05,.08,.24),smoothstep(.35,1.,d));
+    imageStore(display_map,p,vec4(z>0. ? rgb : vec3(0),1));
+#endif
+#endif
+}

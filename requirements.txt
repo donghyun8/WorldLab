@@ -1,0 +1,5 @@
+mujoco==3.3.7
+numpy==2.2.6
+pytest==8.4.2
+Pillow==12.2.0
+psutil==7.2.2

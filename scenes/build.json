@@ -1,0 +1,13 @@
+{
+  "studio": "studio.json",
+  "scene_revision": 4,
+  "parked_arm": {"id":"arm_mockup_16","quat_xyzw":[0,0,-0.7071067811865475,0.7071067811865476]},
+  "surface": "target_12",
+  "max_height_m": 0.45,
+  "editable": {
+    "sample_13": {"label":"Calibration cube","mass_kg":0.12},
+    "drum_14": {"label":"Cylinder","mass_kg":0.12},
+    "brick_15": {"label":"Marker block","mass_kg":0.12},
+    "spinner": {"label":"Spinner"}
+  }
+}
