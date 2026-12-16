@@ -3,6 +3,7 @@ extends "res://finder.gd"
 # Canvas-only UI. No geometry copies, physics bodies or sensor materials.
 var editing := true
 var collection_ui
+var deploying := false
 var board := Control.new()
 var picking := false
 var events := []
@@ -52,6 +53,8 @@ func setup(settings: Dictionary) -> void:
     _panel(Vector2(36,38),Vector2(6,62),GOLD,board)
     label("brand","WorldLab",59,53,23,PAPER)
     tile("panel","G    Auto Capture",434,38,205,62,Color("16675f"))
+    tile("inventory","I    Dataset",653,38,162,62,Color("25485a"))
+    tile("deploy","P    Model",829,38,162,62,Color("25485a"))
     label("room","STUDIO 01     /     BUILD",198,58,16,CYAN)
     _panel(PANEL.position,PANEL.size,INK,board)
     _panel(PANEL.position,Vector2(382,4),CYAN,board)
@@ -126,6 +129,10 @@ func handle(e: InputEvent) -> void:
     if collection_ui!=null:
         if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
             collection_ui.submit("back")
+        elif deploying and e is InputEventKey and e.pressed and e.keycode==KEY_F9:
+            events.append(["load"])
+        elif deploying and e is InputEventMouseMotion and e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+            mouse += e.screen_relative
         return
     if e is InputEventKey and e.pressed and not e.echo:
         if e.keycode==KEY_B or (editing and e.keycode==KEY_C):
@@ -139,6 +146,8 @@ func handle(e: InputEvent) -> void:
         if editing:
             match e.keycode:
                 KEY_TAB: events.append(["cycle"])
+                KEY_P: events.append(["deploy"])
+                KEY_I: events.append(["inventory"])
                 KEY_G: events.append(["panel"])
                 KEY_F5: events.append(["save"])
                 KEY_F9: events.append(["load"])
@@ -170,9 +179,12 @@ func handle(e: InputEvent) -> void:
 
 func controls() -> Dictionary:
     var state := super.controls()
-    if collection_ui!=null:
+    if collection_ui!=null and (not deploying or get_viewport().gui_get_focus_owner() is LineEdit):
         state["move"]=[0,0,0]
         state["look"]=[0,0]
+    if deploying:
+        state["model_source"]=collection_ui.last_id
+        state["pinned"]=collection_ui.frames.size()
     state["edits"]=events
     state["editing"]=editing
     events=[]
@@ -205,13 +217,26 @@ func inject(sample: Array) -> void:
 
 func start(settings: Dictionary) -> void:
     info=settings.bench
+    var wanted: bool=info.has("panel") and info.panel.get("deploy",false)
+    if deploying!=wanted:
+        if collection_ui!=null:
+            collection_ui.hide()
+            collection_ui.queue_free()
+            collection_ui=null
+        deploying=wanted
+        mounted=false
+        edges.modulate.a=1.0
     if info.has("panel"):
         if collection_ui==null:
             picking=false
-            collection_ui=load("res://capture_panel.gd").new()
+            var script_path="res://inventory_panel.gd" if info.panel.get("inventory",false) else "res://capture_panel.gd"
+            collection_ui=load("res://model_panel.gd" if deploying else script_path).new()
             add_child(collection_ui)
             collection_ui.setup(info)
         collection_ui.refresh(info.panel)
+        if deploying:
+            mounted=info.panel.status=="running" and info.panel.mode!="offline"
+            edges.modulate.a=0.0
     elif collection_ui!=null:
         collection_ui.queue_free()
         collection_ui=null

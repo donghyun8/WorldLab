@@ -48,6 +48,7 @@ Thumbs.db
 *.jsonl
 *.sqlite*
 *.db
+*.db.split.json
 *.writing
 *.mp4
 *.zip
@@ -56,3 +57,16 @@ Thumbs.db
 *.pt
 *.pth
 *.onnx
+
+# Generated data, training runs and local checkpoints
+/datasets/
+/runs/
+/weights/
+/checkpoints/
+*.ckpt
+*.safetensors
+*.engine
+*.torchscript
+*.weights
+*.tflite
+*.cache

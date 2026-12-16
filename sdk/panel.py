@@ -1,4 +1,5 @@
 """Build Mode bridge. The worker owns a private copy of the frozen layout."""
+from dataclasses import replace
 from threading import Thread
 from pathlib import Path
 import os
@@ -24,6 +25,7 @@ def parse(fields):
 
 class Panel:
     def __init__(self,session):
+        self.session=session
         self.layout=session.bench.document(session.view)
         self.home=os.path.relpath(session.path.parent/"collections") if session.path.drive==Path.cwd().drive else str(session.path.parent/"collections")
         self.job=self.thread=None
@@ -47,7 +49,15 @@ class Panel:
         self.error=""
         try:
             plan,out=parse(event[1])
+            bench=self.session.bench
+            labels=tuple((o["id"],bench.objects[o["id"]]["semantic"]) for o in bench.cfg["objects"]
+                         if o["id"] in bench.entries and bench.objects[o["id"]]["semantic"]!=o["semantic"])
+            if labels:
+                plan=replace(plan,labels=labels)
             self.job=Collection(plan,out,self.layout,preview=action=="preview")
+            if action=="run":
+                default=self.session.path.parent
+                self.session.dataset_root=default if out.resolve()==default/"collections" else out.resolve()
             if action=="preview" or plan!=self.draft:
                 self.preview=""
             self.draft=plan

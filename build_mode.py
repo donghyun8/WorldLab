@@ -12,6 +12,10 @@ from core import transforms as tf
 from core.ipc import connect, ProtocolError
 from physics.layout import Bench
 from sdk.panel import Panel
+from sdk.manual import stamp
+from sdk.model_panel import ModelPanel
+import time
+from sdk.inventory_panel import InventoryPanel
 from sensors.storage import commit, prepare
 from spike_c import camera, config, fly, frame, settings, SIZE, LIMIT
 
@@ -21,7 +25,9 @@ class Session:
         self.bench=b=Bench()
         self.panel=None
         self.path=out.resolve()/"layout-01.json"
-        self.root=out.resolve()/"photos"/uuid4().hex[:10]
+        self.photo_group=uuid4().hex
+        self.dataset_root=out.resolve()
+        self.new_sequence()
         self.budget=LIMIT
         prepare(self.root,SIZE[0]*SIZE[1],1,self.budget)
         self.saved=self.path.is_file()
@@ -31,9 +37,15 @@ class Session:
         self.view=self.focus()
         self.last=None
         self.cmd=None
-        self.request=config(b.cfg,"forward_plus",uuid4().hex)
         self.names=list(b.entries)
         self.labels=[b.entries[n]["label"] for n in self.names]
+
+    def new_sequence(self):
+        self.photo_spec=None
+        self.request=config(self.bench.cfg,"forward_plus",uuid4().hex)
+        cid=uuid4().hex
+        self.request["tag"]["collection_id"]=cid
+        self.root=self.path.parent/"photos"/cid[:12]/"frames"
 
     def focus(self):
         c=self.bench.center
@@ -42,12 +54,22 @@ class Session:
     def dispatch(self,event,link):
         b=self.bench
         op=event[0]
-        if op=="panel":
+        if op=="deploy" and self.panel is None:
+            self.panel=ModelPanel(self)
+            b.anchor=None
+        elif op=="inspect_model" and isinstance(self.panel,InventoryPanel):
+            if not self.panel.active() and self.panel.state.get("fid"):
+                stored=(self.panel.inv,self.panel.state["fid"])
+                self.panel.close()
+                self.panel=ModelPanel(self,stored)
+        elif op in ("panel","inventory"):
             if self.panel is None:
-                self.panel=Panel(self)
+                self.panel=Panel(self) if op=="panel" else InventoryPanel(self)
                 b.anchor=None
-        elif self.panel is not None:
-            if op=="back" and not self.panel.active():
+        elif self.panel is not None and not (isinstance(self.panel,ModelPanel)
+                                             and not self.panel.stored and op=="load"):
+            if op=="back" and (not self.panel.active() or isinstance(self.panel,ModelPanel)):
+                self.panel.close()
                 self.panel=None
             else:
                 self.panel.handle(event)
@@ -85,7 +107,7 @@ class Session:
         elif op=="load":
             snap,self.view=b.restore(self.path)
             link.reset(snap)
-            self.request=config(b.cfg,"forward_plus",uuid4().hex)
+            self.new_sequence()
             self.notice="Layout restored"
             self.saved=True
             return True
@@ -121,7 +143,8 @@ class Session:
         reset=False
         was_open=self.panel is not None
         if self.cmd:
-            if not self.panel and (any(self.cmd["move"]) or any(self.cmd["look"])):
+            movable=isinstance(self.panel,ModelPanel) and not self.panel.stored
+            if (not self.panel or movable) and (any(self.cmd["move"]) or any(self.cmd["look"])):
                 self.saved=False
                 self.view=fly(self.view,self.cmd,seconds*.4)
             for event in self.cmd["edits"]:
@@ -138,7 +161,8 @@ class Session:
                         raise
                     self.notice=("Layout rejected" if event[0] in ("load","save") else str(exc))[:32]
         steps=0 if self.last is None or reset else max(1,round(seconds*1e9/b.world.dt_ns))
-        if self.panel or was_open:
+        model=self.panel if isinstance(self.panel,ModelPanel) else None
+        if (self.panel or was_open) and (model is None or model.stored):
             # Freeze the presented configuration while advancing real IPC ticks.
             # The private capture world never writes into this World.
             saved=b.trial()
@@ -150,13 +174,24 @@ class Session:
         snap=replace(b.world.observe(steps),preview=self.view)
         play=settings(auto=script is not None,notice=self.notice,dump=dump)
         play["bench"]=self.inspector(snap)
+        if model:
+            model.prepare(snap)
+            play["model_read"]=model.read
         if self.panel:
             play["bench"]["panel"]=self.panel.report()
         if script is not None:
             play["bench"]["input"]=script
         self.notice=""
+        stamp_ns=time.perf_counter_ns()
         self.cmd,shot,metrics=frame(link,snap,self.request,play)
-        if shot:
+        if model:
+            shown=play["bench"]["panel"]["result"]
+            if self.cmd.get("model_source")!=(shown["source"]["frame_id"] if shown else ""):
+                raise ProtocolError("model viewfinder source mismatch")
+            if shown:
+                metrics["prediction_age_ms"]=(time.perf_counter_ns()-model.record["observed_ns"])/1e6
+            model.receive(shot,stamp_ns)
+        elif shot:
             arrays,meta=shot
             tag=meta["tag"]
             if (reset or self.last is None or int(tag["simulation_tick"])!=self.last.simulation_tick
@@ -165,7 +200,9 @@ class Session:
             meta["layout"]=dict(manifest_sha256=b.hash,objects={x.name:dict(position_m=list(x.pose.position_m),
                                      quat_xyzw=list(x.pose.quat_xyzw),qvel=list(x.qvel)) for x in self.last.bodies})
             try:
-                _,used=commit(self.root,tag["request_id"].zfill(6),arrays,meta,self.budget,metrics=metrics)
+                self.root.mkdir(parents=True,exist_ok=True)
+                stamp(self,arrays,meta)
+                _,used=commit(self.root,tag["request_id"].zfill(6),arrays,meta,self.budget,metrics=metrics,validation="strict")
                 self.budget-=used
                 self.notice="SAVED"
             except (OSError,ValueError) as exc:
@@ -177,8 +214,8 @@ class Session:
         return self.cmd,shot,metrics
 
 
-def run(out,frames=None):
-    session=Session(out)
+def run(out,frames=None,*,session=None):
+    session=session or Session(out)
     print("LAYOUT",session.path,"PHOTOS",session.root,flush=True)
     with connect(session.bench.cfg,renderer="forward_plus",timeout=20,gameplay=True,
                  diagnostics=out/"faults.jsonl") as link:
@@ -190,8 +227,7 @@ def run(out,frames=None):
                 last=now
                 if state["quit"]:
                     break
-                if session.panel:
-                    import time
+                if session.panel and not isinstance(session.panel,ModelPanel):
                     time.sleep(.02)
         finally:
             if session.panel:

@@ -11,7 +11,7 @@ var fields := {}
 var actions := {}
 var labels := {}
 var masks := {}
-var preview := TextureRect.new()
+var preview: TextureRect
 var shown_path := ""
 var progress: ColorRect
 var busy := false
@@ -85,6 +85,7 @@ func submit(key):
         for name in fields:
             values[name]=fields[name].text
         values.all_objects=values.all_objects=="all four"
+        values.include_negatives=values.include_negatives=="keep hidden"
         values.channels=[]
         for channel in masks:
             if masks[channel].button_pressed:
@@ -140,10 +141,11 @@ func setup(data):
     field("all_objects","Scene transform",["target only","all four"],674,577)
     field("variable","Condition variable",["sun","yaw","distance","tint","occlusion"],928,577)
     field("other","Occluder   /   Y shift",ids.slice(1)+[ids[0]],674,666)
-    caption("ranges","Ranges use min,max",928,705,17,GOLD)
+    field("include_negatives","Invisible target",["retry","keep hidden"],928,666)
     caption("hint","",674,767,17,WHITE)
     rect(1220,222,572,429,Color("0a1b26"))
     caption("empty","Preview the first valid sample",1374,420,18)
+    preview=TextureRect.new()
     preview.position=Vector2(1220,222)
     preview.size=Vector2(572,429)
     preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE

@@ -215,6 +215,10 @@ func _apply(msg: Dictionary) -> bool:
         # all three textures. Latch it before applying ANY incoming pose.
         if msg.sensor.play.get("trigger",false):
             finder.play_click()
+        if msg.sensor.play.get("model_read",false):
+            if not finder.shown.get("mounted",false):
+                return false
+            finder.clicked=true
         if finder.clicked:
             finder.clicked = false
             var prev: Dictionary = finder.shown
@@ -228,6 +232,8 @@ func _apply(msg: Dictionary) -> bool:
             finder.shot.draw = prev.draw
             finder.shot.sensor = old
             finder.shot.presented = prev
+            if msg.sensor.play.get("model_read",false):
+                finder.collection_ui.remember(prev.tag,old.passes.rgb.size,sensor.payload.slice(0,old.passes.rgb.bytes))
     if msg.poses.size() != moving.size():
         return false
     for id in moving:

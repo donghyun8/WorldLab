@@ -159,6 +159,9 @@ def decode(reply, snapshot, req):
     if "condition" in req:
         actual = result.get("condition", {})
         expected = req["condition"]
+        if "sun_yaw_rad" in expected and (not math.isfinite(actual.get("sun_yaw_rad",math.inf)) or
+                abs(math.remainder(actual["sun_yaw_rad"]-expected["sun_yaw_rad"],2*math.pi))>1e-6):
+            raise ProtocolError("worker light yaw mismatch")
         if (not result["worker"] or not result["main_disabled"] or actual.get("target") != expected["target"]
                 or any(not math.isclose(actual.get(k,-1),expected[k],abs_tol=1e-6) for k in ("sun","tint"))):
             raise ProtocolError("worker condition mismatch")

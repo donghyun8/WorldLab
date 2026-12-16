@@ -69,6 +69,26 @@ def visible(path):
     return m["visible"]
 
 
+def check_transaction(spec,m,arrays):
+    count=spec["plan"]["count"]
+    tag=m["tag"]
+    if (m["collection_id"]!=spec["id"] or m["group_id"]!=spec["group_id"] or
+        (m["index"] not in range(count) if count is not None else m["index"]!=int(tag["request_id"])) or
+        tag["modalities"]!=MODES or m["stored"]!=spec["plan"]["channels"] or tag["episode_id"]!=spec["episode_id"] or
+        tag["collection_id"]!=spec["id"] or tag["render_profile_id"]!=spec["render_profile_id"] or
+        tag["calibration_id"]!=spec["calibration_id"] or int(tag["scene_revision"])!=spec["revision"] or
+        m["time_ns"]!=int(tag["simulation_tick"])*spec["dt_ns"]):
+        raise ValueError("foreign or invalid transaction")
+    if "instance_id" in arrays:
+        labels=arrays["instance_id"]
+        if ("depth" in arrays and not np.array_equal(labels==0,arrays["depth"]==0)):
+            raise ValueError("coverage mismatch")
+        if not np.isin(labels,[0,*m["instances"].values()]).all():
+            raise ValueError("unknown ID")
+        if np.count_nonzero(labels==m["instances"][spec["plan"]["target"]])!=m["target_pixels"]:
+            raise ValueError("bad target count")
+
+
 def audit(root,*,recover=False,pixels=True):
     """Offline only: recover=True requires the producer to be stopped."""
     root=Path(root)
@@ -89,29 +109,16 @@ def audit(root,*,recover=False,pixels=True):
             continue
         try:
             m,arrays=read_frame(path,pixels=pixels)
-            tag=m["tag"]
-            if (m["collection_id"]!=spec["id"] or m["group_id"]!=spec["group_id"] or
-                m["index"] not in range(count) or m["index"] in seen or
-                tag["modalities"]!=MODES or m["stored"]!=spec["plan"]["channels"] or tag["episode_id"]!=spec["episode_id"] or
-                tag["collection_id"]!=spec["id"] or tag["render_profile_id"]!=spec["render_profile_id"] or
-                tag["calibration_id"]!=spec["calibration_id"] or int(tag["scene_revision"])!=spec["revision"] or
-                m["time_ns"]!=int(tag["simulation_tick"])*spec["dt_ns"]):
-                raise ValueError("foreign or invalid transaction")
-            if "instance_id" in arrays:
-                labels=arrays["instance_id"]
-                if ("depth" in arrays and not np.array_equal(labels==0,arrays["depth"]==0)):
-                    raise ValueError("coverage mismatch")
-                if not np.isin(labels,[0,*m["instances"].values()]).all():
-                    raise ValueError("unknown ID")
-                if np.count_nonzero(labels==m["instances"][spec["plan"]["target"]])!=m["target_pixels"]:
-                    raise ValueError("bad target count")
+            check_transaction(spec,m,arrays)
+            if m["index"] in seen:
+                raise ValueError("duplicate index")
             valid.append(m["index"])
             seen.add(m["index"])
         except (OSError,ValueError,KeyError,TypeError,IndexError) as exc:
             corrupt.append([path.name,str(exc)])
             if recover:
                 path.rename(frames/(uuid4().hex+".aborted"))
-    missing=sorted(set(range(count))-seen)
+    missing=sorted(set(range(count))-seen) if count is not None else []
     result=dict(valid=len(valid),missing=missing,corrupt=corrupt,unfinished=unfinished,
                 state="complete" if not (missing or corrupt or unfinished) else "partial" if valid else "failed")
     if recover:

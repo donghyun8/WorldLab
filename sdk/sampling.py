@@ -44,8 +44,18 @@ class Plan:
     writers: int = 2
     attempts: int = 6
     group: str = "studio-01"
+    include_negatives: bool = False
+    sun_yaw_rad: float = 0.
+    labels: tuple = ()  # optional experiment taxonomy, (entity, semantic) pairs
 
     def __post_init__(self):
+        if not -math.pi <= self.sun_yaw_rad <= math.pi:
+            raise ValueError("Sun yaw outside [-pi,pi]")
+        if len(dict(self.labels))!=len(self.labels) or any(
+                not isinstance(v,str) or not v.strip() for pair in self.labels for v in pair):
+            raise ValueError("Invalid experiment labels")
+        if type(self.include_negatives) is not bool:
+            raise ValueError("include_negatives requires bool")
         if not re.fullmatch(r"[\w-]{1,48}",self.name) or not self.group or len(self.group)>80:
             raise ValueError("Use a short name without path separators")
         for value,lo,hi in [(self.count,1,50000),(self.seed,0,2**32-1),(self.quota_mib,1,131072),
@@ -111,10 +121,20 @@ def volume(b):
     return limits
 
 
+def label_view(bench,labels):
+    """A semantic view for evaluation only. Keep the physical manifest intact."""
+    names=dict(labels)
+    if names.keys()-bench.entries.keys():
+        raise ValueError("Unknown experiment entity")
+    return {k:dict(v,semantic=names[k]) if k in names else v for k,v in bench.objects.items()}
+
+
 class Sampler:
     def __init__(self,plan,doc):
         self.plan=p=plan
         self.b=b=Bench()
+        if p.labels:
+            b.objects=label_view(b,p.labels)
         self.base,self.view,_=b.validate_document(doc)
         if p.target not in b.entries or p.other not in b.entries:
             raise ValueError("Unknown entity")

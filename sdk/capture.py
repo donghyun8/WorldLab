@@ -2,6 +2,7 @@
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
@@ -74,7 +75,7 @@ class Collection:
         episode=uuid4().hex
         req=request(b.cfg,"forward_plus",episode,(p.width,p.height),CLIP,binary=True,lit=True)
         req["tag"]["collection_id"]=self.id
-        spec=dict(schema="worldlab.collection/1",id=self.id,episode_id=episode,
+        spec=dict(schema="worldlab.collection/1",created_utc=datetime.now(timezone.utc).isoformat(),id=self.id,episode_id=episode,
                   plan=asdict(p),layout=self.layout,revision=b.cfg["scene_revision"],dt_ns=b.world.dt_ns,
                   group_id=digest([b.hash,self.layout,p.group]),manifest_sha256=b.hash,
                   rng=dict(version=ALGORITHM,library=np.__version__,stream="PCG64(seed,index,attempt)"),
@@ -84,6 +85,7 @@ class Collection:
         self.root.mkdir(parents=True)
         frames=self.root/"frames"
         frames.mkdir()
+        spec["spec_sha256"]=digest(spec)
         publish(self.root/"collection.json",spec)
         reasons=Counter()
         pending=deque()
@@ -157,6 +159,8 @@ class Collection:
                                 continue
                             params=self.sampler.params
                             condition=dict(target=p.target,sun=params["sun"],tint=params["tint"])
+                            if p.sun_yaw_rad:
+                                condition["sun_yaw_rad"]=params["sun_yaw_rad"]=p.sun_yaw_rad
                             t=now()
                             im,m=capture(link,snap,dict(req,condition=condition))
                             sensor=m["sensor"]
@@ -172,7 +176,7 @@ class Collection:
                                     godot=psutil.Process(sensor["pid"]).memory_info().rss,
                                     python=psutil.Process().memory_info().rss))
                             pixels=int(np.count_nonzero(im["instance_id"]==m["instances"][p.target]))
-                            if not pixels:
+                            if not pixels and not p.include_negatives:
                                 reject(i,k,"Target invisible")
                                 continue
                             if self.cancelled.is_set():
@@ -183,7 +187,7 @@ class Collection:
                                 break
                             if shutil.disk_usage(self.root).free<(len(pending)+1)*p.reserve+64*2**20:
                                 raise OSError("Free space reserve reached")
-                            m.update(collection_id=self.id,group_id=spec["group_id"],index=i,attempt=k,
+                            m.update(spec_sha256=spec["spec_sha256"],collection_id=self.id,group_id=spec["group_id"],index=i,attempt=k,
                                 scene=b.hash,params=params,stored=list(p.channels),camera=record(snap.preview),
                                 poses={body.name:record(body.pose) for body in snap.bodies},target_pixels=pixels,
                                 mask="instance_id.png" if "instance_id" in p.channels else None)

@@ -8,6 +8,9 @@
   <a href="#motivation">Motivation</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#auto-capture">Auto Capture</a> ·
+  <a href="#dataset-inventory">Dataset</a> ·
+  <a href="#model-deployment">Deploy</a> ·
+  <a href="#perception-experiment">Experiment</a> ·
   <a href="#embodied-ai">Embodied AI</a> ·
   <a href="#getting-started">Getting Started</a>
 </p>
@@ -96,6 +99,60 @@ flowchart LR
 
 게임과 [Python SDK](sdk/capture.py)는 같은 수집 코드를 사용합니다. 기준 배치, 시드, 샘플 순서, 실제 적용된 값과 거부 사유를 기록해 같은 조건을 다시 구성할 수 있습니다. 현재 작업대는 무중력 환경이며 각 촬영 시점에 물체를 독립적으로 재배치합니다.
 
+## Dataset Inventory
+
+빨간 블록 앞에 상자를 놓고 조금씩 옆으로 움직이면, 블록의 보이는 면적은 얼마나 달라질까요? **Build에서 `I`** 를 누르면 방금 찍은 사진을 넘기면서 RGB, 깊이, 물체별 마스크와 검출 박스를 같은 구도에서 확인할 수 있습니다.
+
+<p align="center">
+  <img src="media/inventory.jpg" width="800" alt="주황색 상자에 일부 가려진 빨간 블록과 가시 영역 박스, 물체 자세와 카메라 보정값이 보이는 Dataset Inventory">
+  <br>
+  <sub>이 사진에서 빨간 블록은 3,430픽셀만 보입니다. 박스는 마스크에 남은 부분을 감쌉니다.</sub>
+</p>
+
+- **찾기** · 컬렉션을 선택하고 `pixels=1:1000` 또는 `sun=2:3 distance=0.7:1.0`을 입력한 뒤 Apply를 누릅니다. 대상이 전혀 보이지 않는 장면은 수집할 때 **keep hidden**을 선택하고 `negative=only`로 찾습니다.
+- **확인** · 왼쪽 요약 위에 마우스를 올리면 수집 설정을 볼 수 있습니다. 오른쪽에는 대상의 세계 좌표와 회전, 카메라 내부·외부 파라미터가 표시됩니다. Stats로 검색에 맞는 전체 데이터 분포를 확인합니다.
+- **내보내기** · 적용한 검색 조건에 맞는 **모든 컬렉션**을 대상으로 Split and export를 누릅니다. 기본 분할은 같은 배치, 같은 Split group, 동일 RGB를 함께 묶습니다. 세 그룹을 확보하기 어렵다면 train only로 먼저 파일을 확인하세요. 결과는 기본적으로 `captures/build/inventory/yolo-*`에 저장됩니다.
+
+기본 장면에서는 작업대의 네 물체를 모두 `test_object`로 분류합니다. 아래 검출 실험에서는 큐브, 원통, 마커 블록에 각각 별도 클래스를 지정했습니다. 빨간 블록이 완전히 가려져도 다른 실험 물체가 보이면 그 물체의 라벨을 남깁니다.
+
+## Model Deployment
+
+모델이 작업대의 머그컵을 찾았을 때, 어떤 사진을 보고 내린 판단인지 확인할 수 있을까요? 추론이 끝날 때까지 카메라는 계속 움직입니다. WorldLab은 검출 결과가 돌아오면 모델이 보았던 RGB 사진을 찾아 그 사진 위에 예측과 정답을 함께 그립니다.
+
+<p align="center">
+  <img src="media/deployment.jpg" width="840" alt="실제 YOLO11n 검출 결과를 주황색으로, 동일 프레임의 가시 영역을 하늘색으로 표시한 작업대의 머그컵과 화분">
+  <br>
+  <sub>한 장면에서 YOLO11n이 컵을 찾았고 정답 박스와의 IoU는 0.994였습니다. 의자로 잘못 판단한 영역도 보입니다.</sub>
+</p>
+
+- Build에서 **P**로 모델을 선택합니다. Live에서는 최근 관측을 우선하고 Sync에서는 관측을 하나씩 평가합니다. Game view로 전환하면 작업장을 탐색하면서 오른쪽 작은 화면에서 추론 결과를 볼 수 있습니다.
+- **I → 사진 선택 → Run model → Start**로 이미 수집한 사진에서도 같은 검출기를 사용합니다. 출력은 `captures/build/evaluations` 아래에 실행별 JSONL로 남습니다.
+- [OpenCV 색상 검출](experiments/detectors.py)과 [사용자 모듈](examples/custom_color.py), [오프라인 평가](examples/evaluate.py)를 제공합니다. 새 모델을 붙일 때는 입력 배열, 전처리와 검출 결과의 좌표, 의미 클래스 매핑을 정의합니다.
+
+## Perception Experiment
+
+**낮은 각도에서 자주 놓치는 물체가 있다면, 사진을 더 찍을 때 카메라를 어디에 두는 게 좋을까요?**
+
+Studio 01에서 큐브와 원통, 마커 블록을 재배치하며 장면을 수집했습니다. 4,200장으로 YOLO11n을 학습한 뒤 작업장에 다시 가져왔습니다. 검증 영상에서 카메라 고도각이 10~17°일 때 보이는 물체 342개 중 18개를 놓쳤습니다. 미리 정한 여섯 구간 중 가장 높은 미검출률이었습니다.
+
+추가로 찍을 수 있는 사진은 800장입니다. 모델 B에는 일반 장면을, 모델 C에는 카메라를 낮춘 장면을 추가했습니다. 두 모델은 같은 초기 가중치에서 출발해 배치 크기 32로 6에폭씩 학습했습니다. 시험용 배치는 수집할 때 따로 떼어 두었습니다.
+
+<p align="center">
+  <img src="media/perception.gif" width="840" alt="YOLO11n 모델 C의 6에폭 학습 및 검증 손실 곡선에 이어, Studio 01에서 카메라를 움직이며 세 물체의 검출 결과를 정답과 비교하는 모습">
+  <br>
+  <sub>모델 C의 실제 학습 로그를 시간 순서로 압축해 재생한 뒤 같은 체크포인트를 Studio 01에 불러온 화면입니다. 주황색 박스는 예측, 청록색 박스는 같은 시점에 보이는 물체의 정답입니다.</sub>
+</p>
+
+| 학습 조건 | 전체 mAP50–95 | 전체 재현율 | 저각 재현율 |
+|---|---:|---:|---:|
+| 기본 4,200장 | 94.67% | 98.85% | 94.84% |
+| 일반 800장 추가 | 94.89% | 98.78% | 95.37% |
+| 저각 800장 추가 | 95.14% | 98.96% | 96.44% |
+
+표는 두 학습 시드의 평균입니다. 시험 사진 1,050장 중 148장을 저각에서 찍었습니다. 재현율은 신뢰도 0.25, IoU 0.50 기준입니다. 저각에 집중한 모델은 일반 장면을 추가한 모델보다 시드당 물체 2~4개를 더 찾았고, 저각 정밀도는 평균 0.32%p 낮아졌습니다. 같은 작업장의 같은 자산을 다른 위치에서 촬영한 결과입니다. 새로운 자산과 실제 카메라에서의 성능은 아직 모릅니다.
+
+[수집](experiments/collect_e.py) · [통제 조건](experiments/conditions_e.py) · [학습](experiments/train_e.py) · [재배치](experiments/deploy_e.py) · [같은 프레임에서 평가](experiments/eval_e.py)
+
 ## Embodied AI
 
 카메라가 본 결과로 로봇의 다음 움직임을 정하고, 그 움직임이 다시 카메라 영상에 어떻게 나타나는지 확인하는 실험도 진행했습니다.
@@ -131,9 +188,9 @@ flowchart LR
 | 센서 관측과 물리 상태의 시간 차이 | 0 Tick |
 | 640×480 RGB-D-ID 자동 수집 · Strict | **33.44장/s** |
 | 640×480 RGB-D-ID 자동 수집 · Collection | **40.49장/s** |
-| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 114/114 PASS |
+| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 141/141 PASS |
 
-폐루프 처리량은 두 관절 로봇의 제어 루프를 저장 없이 측정한 값입니다. 학습된 AI 모델의 추론 속도는 아직 측정하지 않았습니다.
+폐루프 처리량은 두 관절 로봇의 제어 루프를 저장 없이 측정한 값입니다. 별도 YOLO11n 시험에서는 CUDA 320 입력으로 모델 단독 49.37건/s, 뷰파인더 동시 실행 24.81건/s를 측정했습니다. 라이브 모드는 대기 중인 오래된 프레임을 교체합니다.
 
 자동 수집은 GPU 렌더 워커에서 모드별로 5,000장씩 촬영하고 마지막 파일의 저장이 끝날 때까지 측정했습니다. 두 실행 모두 누락 없이 완료했고, 같은 PC에서 재생한 5,000쌍의 세 채널 모두 화소가 일치했습니다.
 
@@ -145,13 +202,14 @@ flowchart LR
 ```mermaid
 flowchart LR
     A[Build] --> B[Collect]
-    B --> C[Train]
+    B --> S[Dataset]
+    S --> C[Train]
     C --> D[Deploy]
     D --> E[Evaluate]
     E -->|New conditions| A
 ```
 
-현재는 **Build와 Collect**를 연결했습니다. 다음 목표는 직접 모은 데이터로 물체 검출 모델을 학습하고 같은 작업장에 다시 배치해, 예측과 Ground Truth를 비교하는 것입니다. 모델이 가려진 물체를 자주 놓친다면 해당 조건의 사진을 더 수집하고 재학습 효과를 확인할 수 있습니다.
+첫 실험에서는 한 작업장에서 같은 물체의 배치와 촬영 조건을 바꿨습니다. 앞으로는 처음 보는 물체나 다른 환경에서도 어떤 데이터가 필요한지 실험하고 싶습니다.
 
 장기적으로는 같은 관측과 행동 구조를 모방학습, 강화학습, Vision-Language-Action 모델 실험으로 확장하고자 합니다. 실제 장비로 검증하기 전에 어떤 조건을 먼저 시험해야 할지 알아볼 수 있는 공간을 만드는 것이 목표입니다.
 
@@ -178,6 +236,31 @@ $env:GODOT_EXE = (Resolve-Path '.tools\Godot_v4.8-stable_win64_console.exe').Pat
 
 Python이 물리 시뮬레이션을 시작하고 Godot 창을 엽니다. 위 폴더 구성이라면 다음부터는 `Open-Build.cmd`를 더블 클릭해도 됩니다.
 
+### Optional model setup
+
+아래 명령은 프로젝트 루트에서 실행합니다. 게임 기본 환경과 별도로 준비합니다. OpenCV 예제는 체크포인트 없이 실행할 수 있습니다.
+
+```powershell
+py -3.11 -m venv .tools/deploy
+$deploy = '.\.tools\deploy\Scripts\python.exe'
+& $deploy -m pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
+& $deploy -m pip install -r requirements-deploy.txt
+.\Open-Deploy.cmd
+```
+
+NVIDIA GPU에서 검증한 예시입니다. CPU 전용 환경은 PyTorch 주소의 cu128을 cpu로 바꾸세요. [YOLO11n 검출 가중치](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt)를 별도로 받아 `.tools/weights/yolo11n.pt`에 두면 yolo 기본 설정을 사용할 수 있습니다. 신뢰할 수 있는 로컬 파일만 사용하세요. 사용자 체크포인트의 의미 클래스는 같은 이름의 `.classes.json`으로 지정합니다. 예를 들어 `custom.pt`에 대응하는 `custom.classes.json`의 내용은 `{"0":"test_object","1":"mug"}`입니다.
+
+```powershell
+& $deploy -m examples.model_live captures/live --adapter yolo --device cuda --size 640
+& $deploy -m examples.evaluate captures/demo.sqlite captures/first.jsonl --adapter examples.custom_color:BlueDetector --path examples/blue.json
+```
+
+세 가지 실험 클래스로 실행할 때는 아래 명령으로 Studio를 열고, P 패널에서 yolo와 학습한 체크포인트를 선택합니다. 일반 게임에서는 기존 물체 분류를 유지합니다. 정량 비교를 재현할 때는 신뢰도 0.25와 Sync를 선택합니다.
+
+```powershell
+& $deploy -m experiments.collect_e captures/experiment play
+```
+
 ### Controls
 
 | 조작 | 동작 |
@@ -191,6 +274,8 @@ Python이 물리 시뮬레이션을 시작하고 Godot 창을 엽니다. 위 폴
 | `WASD` · `Q` / `E` | 이동 · 하강 / 상승 |
 | 편집 중 우클릭 드래그 · `F` | 시선 변경 · 작업대 시점 복귀 |
 | `G` | 작업대 배치를 고정하고 Auto Capture 열기 |
+| `I` | Build에서 Dataset Inventory 열기 |
+| `P` | Build에서 Model Deployment 열기 · 선택 설치 필요 |
 | `B` / `C` | 배치 편집과 탐색 전환 / 센서 화면 전환 |
 | `F5` / `F9` | 배치 한 개를 덮어쓰기 / 불러오기 |
 | 센서 화면에서 왼쪽 클릭 | 현재 시점의 RGB·깊이·ID 저장 |
@@ -233,6 +318,31 @@ if result["committed"]:
 
 설정과 기준 배치는 `collection.json`, 확정된 각 사진은 `frames/<번호>/`, 실행 결과는 `result.json`에 있습니다. 비정상 종료 후 **기존 생산 프로세스가 끝난 상태에서만** `python -m examples.collect <수집폴더> --recover`를 실행하세요. 미완료·손상 파일을 격리하고 누락 번호를 기록합니다. 재실행은 새 폴더를 만듭니다.
 
+### Dataset API
+
+[세 배치 촬영](examples/inventory_samples.py) · [검색 및 YOLO 내보내기](examples/inventory.py) · [선택 사항인 PyTorch DataLoader](examples/torch_inventory.py)
+
+```powershell
+& $python -m examples.inventory_samples captures/demo
+& $python -m examples.inventory captures/demo captures/demo.sqlite captures/yolo-demo
+```
+
+첫 번째 명령으로 세 배치를 각각 9장씩 촬영합니다. 두 번째 명령은 파일을 검사하고 SQLite 인덱스를 만든 뒤 컬렉션을 분할합니다. 기존 내보내기 폴더는 덮어쓰지 않습니다. 게임에서는 Library folder에 `captures/demo`를 입력하고 Scan을 누르세요.
+
+```python
+from dataset import Inventory
+
+inv = Inventory("captures/demo.sqlite")
+print(inv.statistics())
+for row in inv.search(mode="scene", distance=(0.7, 1.1), limit=3):
+    item = inv.load(row["fid"])
+    print(item["objects"][row["target"]], item["K"], item["T_optical_from_world"])
+train = inv.dataset(split="train")
+print(train[0]["rgb"].shape, train[0]["depth_m"].dtype)
+```
+
+파일을 옮기거나 변경했다면 `inv.rebuild("captures/demo")`로 재검사합니다. 분할 설정과 멤버십은 DB 옆의 `.split.json`에도 기록합니다. 동일한 데이터에서만 복구하며, 내용이 달라졌다면 `inv.errors()`를 확인한 후 새 분할을 지정하세요. 5,027장의 실제 촬영본으로 두 차례 재구축과 YOLO 내보내기를 검증했습니다. 학습 도구로는 Ultralytics의 데이터 로더까지 실행했습니다.
+
 <details>
 <summary>선택 실험 · DOFBOT Pro 모델 가져오기</summary>
 
@@ -254,12 +364,14 @@ DOFBOT Pro 원본과 변환 메시를 별도로 준비하는 실험입니다. �
 | [physics](physics) · [core](core) | MuJoCo 물리 상태, 좌표 변환과 엔진 간 통신 |
 | [godot](godot) | 작업장과 센서 렌더링, 편집 화면 |
 | [sdk](sdk) · [examples](examples) | 게임과 Python에서 공유하는 자동 촬영 설정과 실행 |
+| [experiments](experiments) | 검출 어댑터, 사용자 알고리즘, 수집·학습·재배치·비교 실험 |
+| [dataset](dataset) | SQLite 카탈로그, 조건 검색, 통계, 그룹 분할과 YOLO 검증 |
 | [sensors](sensors) | 카메라 보정값, 촬영 데이터와 로봇 동작 기록 |
 | [tests](tests) | 좌표·투영·시간 일치, 저장과 복원, 실제 엔진 통합 시험 |
 
 ```powershell
-& $python -m pytest -q tests/test_build.py tests/test_capture.py
+& $python -m pytest -q tests/test_build.py tests/test_capture.py tests/test_inventory.py
 & $python -m pytest -q
 ```
 
-전체 시험은 Godot 창을 여러 번 엽니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.
+전체 시험은 Godot 창을 여러 번 엽니다. 141개는 Windows의 별도 모델 환경에서 선택 에셋 및 GPU 검증을 모두 포함한 수치입니다. P0-D의 실데이터 시험은 위 세 배치 예제로 만든 DB의 절대 경로를 `WORLDLAB_DB`에 설정합니다. CUDA 및 YOLO11n 체크포인트가 준비되어 있다면 `WORLDLAB_CUDA=1`을 설정하고 모델 환경의 Python으로 pytest를 실행합니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.

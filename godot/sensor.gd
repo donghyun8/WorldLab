@@ -20,6 +20,7 @@ var expanded := {}
 var surface: ShaderMaterial
 var reads := 0
 var light: DirectionalLight3D
+var base_light: Basis
 var subject: Material
 var base_color: Color
 var condition := {}
@@ -212,6 +213,10 @@ func _rasterize_vertices(cube: MeshInstance3D, layer: int) -> void:
 
 func request(config: Dictionary, pose: Transform3D) -> void:
     if config.has("condition"):
+        if condition.is_empty():
+            base_light = light.basis
+        elif condition.has("sun_yaw_rad"):
+            light.basis = base_light
         var env: Dictionary = config.condition
         light.light_energy = env.sun
         var tint := float(env.tint)
@@ -222,6 +227,9 @@ func request(config: Dictionary, pose: Transform3D) -> void:
             subject.albedo_color = base_color * Color(1,tint,tint)
             tint = subject.albedo_color.g/base_color.g
         condition = {"sun":light.light_energy,"tint":tint,"target":env.target}
+        if env.has("sun_yaw_rad"):
+            light.basis = base_light.rotated(Vector3.UP, env.sun_yaw_rad)
+            condition.sun_yaw_rad = base_light.z.slide(Vector3.UP).signed_angle_to(light.basis.z.slide(Vector3.UP),Vector3.UP)
     generation += 1
     probes = config.probes
     audit = {}
