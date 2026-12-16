@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_back, diffuse_burley;
 uniform sampler2D labels : source_color, filter_nearest, repeat_disable;
+uniform float warmth = 1.0;
 varying vec3 pos;
 void vertex(){
     pos = VERTEX;
@@ -40,5 +41,5 @@ void fragment(){
     vec3 world_n=normalize((INV_VIEW_MATRIX*vec4(NORMAL,0.)).xyz);
     float fill=clamp(.79+.24*world_n.y-.12*world_n.x+.06*world_n.z,.38,1.);
     if (kind==4.) fill=.98;
-    ALBEDO=base*fill;
+    ALBEDO=base*fill*vec3(1.0,warmth,warmth);
 }

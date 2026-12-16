@@ -314,6 +314,8 @@ func _after_draw() -> void:
         var data: Dictionary = sensor.readback(pending)
         if data.is_empty():
             return
+        if data.has("condition"):
+            data["capture_pose"] = _read_pose(sensor.cameras.rgb)
         data["worker"] = worker
         data["main_disabled"] = get_viewport().disable_3d
         data["vsync"] = DisplayServer.window_get_vsync_mode()

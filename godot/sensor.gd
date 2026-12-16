@@ -19,6 +19,10 @@ var studio := false
 var expanded := {}
 var surface: ShaderMaterial
 var reads := 0
+var light: DirectionalLight3D
+var subject: Material
+var base_color: Color
+var condition := {}
 
 # Build one unindexed surface for all three views. Keep smooth lighting normals.
 func _triangles(mesh: Mesh) -> ArrayMesh:
@@ -83,6 +87,7 @@ func setup(root: Node3D, nodes: Dictionary, config: Dictionary) -> void:
         root.preview.environment.ambient_light_color = Color("fff6e7")
     if lit:
         var sun: DirectionalLight3D = root.get_node("Sun")
+        light = sun
         sun.shadow_enabled = config.profile.directional_shadows
         sun.directional_shadow_max_distance = 12.0
         sun.light_energy = 1.6
@@ -164,6 +169,11 @@ func setup(root: Node3D, nodes: Dictionary, config: Dictionary) -> void:
                     node.material_override = surface
                 else:
                     rgb_materials.append(node.material_override)
+                if config.has("condition") and config.condition.target == id:
+                    subject = node.material_override.duplicate()
+                    node.material_override = subject
+                    if subject is StandardMaterial3D:
+                        base_color = subject.albedo_color
                 continue
             # Share the exact RGB surface and inherit pose from the same parent.
             var pass_node := MeshInstance3D.new()
@@ -201,6 +211,17 @@ func _rasterize_vertices(cube: MeshInstance3D, layer: int) -> void:
 
 
 func request(config: Dictionary, pose: Transform3D) -> void:
+    if config.has("condition"):
+        var env: Dictionary = config.condition
+        light.light_energy = env.sun
+        var tint := float(env.tint)
+        if subject is ShaderMaterial:
+            subject.set_shader_parameter("warmth",tint)
+            tint = subject.get_shader_parameter("warmth")
+        else:
+            subject.albedo_color = base_color * Color(1,tint,tint)
+            tint = subject.albedo_color.g/base_color.g
+        condition = {"sun":light.light_energy,"tint":tint,"target":env.target}
     generation += 1
     probes = config.probes
     audit = {}
@@ -243,6 +264,8 @@ func readback(tag: Dictionary) -> Dictionary:
     var result := {"casters": casters, "method": RenderingServer.get_current_rendering_method(),
         "driver": RenderingServer.get_current_rendering_driver_name(),
         "pid": OS.get_process_id(), "passes": {}, "projections": []}
+    if not condition.is_empty():
+        result.condition = condition
     result.read_us = 0
     for key in views:
         var view: SubViewport = views[key]

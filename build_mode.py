@@ -11,6 +11,7 @@ import numpy as np
 from core import transforms as tf
 from core.ipc import connect, ProtocolError
 from physics.layout import Bench
+from sdk.panel import Panel
 from sensors.storage import commit, prepare
 from spike_c import camera, config, fly, frame, settings, SIZE, LIMIT
 
@@ -18,6 +19,7 @@ from spike_c import camera, config, fly, frame, settings, SIZE, LIMIT
 class Session:
     def __init__(self,out):
         self.bench=b=Bench()
+        self.panel=None
         self.path=out.resolve()/"layout-01.json"
         self.root=out.resolve()/"photos"/uuid4().hex[:10]
         self.budget=LIMIT
@@ -40,7 +42,16 @@ class Session:
     def dispatch(self,event,link):
         b=self.bench
         op=event[0]
-        if op=="release":
+        if op=="panel":
+            if self.panel is None:
+                self.panel=Panel(self)
+                b.anchor=None
+        elif self.panel is not None:
+            if op=="back" and not self.panel.active():
+                self.panel=None
+            else:
+                self.panel.handle(event)
+        elif op=="release":
             b.anchor=None
         elif op in ("pick","drag"):
             origin,ray=(tf.godot_to_world(v).tolist() for v in event[1:])
@@ -101,15 +112,16 @@ class Session:
         dimensions=" × ".join(f"{x*1000:g}" for x in obj["size_m"])
         if obj["shape"]=="cylinder":
             dimensions="r "+dimensions
-        return dict(names=self.labels,index=self.names.index(b.selected),id=b.selected,instance=obj["instance_id"],
+        return dict(names=self.labels,entities=self.names,index=self.names.index(b.selected),id=b.selected,instance=obj["instance_id"],
                     detail=f"{dimensions} mm    /    {obj['mass_kg']*1000:g} g",tool=self.tool,values=values,
                     speed=f"Z spin    {round(math.degrees(body.qvel[5]),1)+0.:+.1f}°/s",fine=self.fine,step=step,saved=self.saved)
 
     def update(self,link,seconds,*,script=None,dump=""):
         b=self.bench
         reset=False
+        was_open=self.panel is not None
         if self.cmd:
-            if any(self.cmd["move"]) or any(self.cmd["look"]):
+            if not self.panel and (any(self.cmd["move"]) or any(self.cmd["look"])):
                 self.saved=False
                 self.view=fly(self.view,self.cmd,seconds*.4)
             for event in self.cmd["edits"]:
@@ -126,9 +138,20 @@ class Session:
                         raise
                     self.notice=("Layout rejected" if event[0] in ("load","save") else str(exc))[:32]
         steps=0 if self.last is None or reset else max(1,round(seconds*1e9/b.world.dt_ns))
+        if self.panel or was_open:
+            # Freeze the presented configuration while advancing real IPC ticks.
+            # The private capture world never writes into this World.
+            saved=b.trial()
+            b.world.observe(steps)
+            b.world.data.qpos[:]=saved.qpos
+            b.world.data.qvel[:]=saved.qvel
+            b.world.data.qacc_warmstart[:]=0
+            steps=0
         snap=replace(b.world.observe(steps),preview=self.view)
         play=settings(auto=script is not None,notice=self.notice,dump=dump)
         play["bench"]=self.inspector(snap)
+        if self.panel:
+            play["bench"]["panel"]=self.panel.report()
         if script is not None:
             play["bench"]["input"]=script
         self.notice=""
@@ -160,12 +183,19 @@ def run(out,frames=None):
     with connect(session.bench.cfg,renderer="forward_plus",timeout=20,gameplay=True,
                  diagnostics=out/"faults.jsonl") as link:
         last=perf_counter()
-        while frames is None or link.serial<frames:
-            now=perf_counter()
-            state,_,_=session.update(link,min(.05,max(.002,now-last)))
-            last=now
-            if state["quit"]:
-                break
+        try:
+            while frames is None or link.serial<frames:
+                now=perf_counter()
+                state,_,_=session.update(link,min(.05,max(.002,now-last)))
+                last=now
+                if state["quit"]:
+                    break
+                if session.panel:
+                    import time
+                    time.sleep(.02)
+        finally:
+            if session.panel:
+                session.panel.close()
         print("DONE",link.serial,state["size"],flush=True)
 
 

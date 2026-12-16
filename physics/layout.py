@@ -183,7 +183,9 @@ class Bench:
                         b.name:dict(**record(b.joint_pose),qvel=list(b.qvel)) for b in snap.bodies})
 
     def decode(self,path):
-        doc=json.loads(path.read_bytes())
+        return self.validate_document(json.loads(path.read_bytes()))
+
+    def validate_document(self,doc):
         if (doc["schema"]!="worldlab.layout/1" or doc["manifest_sha256"]!=self.hash
                 or doc["objects"].keys()!=self.entries.keys() or doc["selected"] not in self.entries):
             raise ValueError("Incompatible layout")

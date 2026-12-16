@@ -2,6 +2,7 @@ extends "res://finder.gd"
 
 # Canvas-only UI. No geometry copies, physics bodies or sensor materials.
 var editing := true
+var collection_ui
 var board := Control.new()
 var picking := false
 var events := []
@@ -50,6 +51,7 @@ func setup(settings: Dictionary) -> void:
     _panel(Vector2(36,38),Vector2(378,62),INK,board)
     _panel(Vector2(36,38),Vector2(6,62),GOLD,board)
     label("brand","WorldLab",59,53,23,PAPER)
+    tile("panel","G    Auto Capture",434,38,205,62,Color("16675f"))
     label("room","STUDIO 01     /     BUILD",198,58,16,CYAN)
     _panel(PANEL.position,PANEL.size,INK,board)
     _panel(PANEL.position,Vector2(382,4),CYAN,board)
@@ -121,6 +123,10 @@ func push_ray(op: String, point: Vector2) -> void:
     events.append(event)
 
 func handle(e: InputEvent) -> void:
+    if collection_ui!=null:
+        if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
+            collection_ui.submit("back")
+        return
     if e is InputEventKey and e.pressed and not e.echo:
         if e.keycode==KEY_B or (editing and e.keycode==KEY_C):
             editing = not editing
@@ -133,6 +139,7 @@ func handle(e: InputEvent) -> void:
         if editing:
             match e.keycode:
                 KEY_TAB: events.append(["cycle"])
+                KEY_G: events.append(["panel"])
                 KEY_F5: events.append(["save"])
                 KEY_F9: events.append(["load"])
                 KEY_F: events.append(["focus"])
@@ -163,6 +170,9 @@ func handle(e: InputEvent) -> void:
 
 func controls() -> Dictionary:
     var state := super.controls()
+    if collection_ui!=null:
+        state["move"]=[0,0,0]
+        state["look"]=[0,0]
     state["edits"]=events
     state["editing"]=editing
     events=[]
@@ -170,7 +180,17 @@ func controls() -> Dictionary:
 
 # Recorded checks use the same mouse and keyboard handlers as interactive use.
 func inject(sample: Array) -> void:
-    if sample[0]=="key":
+    if sample[0]=="action" and collection_ui!=null:
+        var button: Button=collection_ui.actions[sample[1]]
+        if not button.disabled:
+            button.pressed.emit()
+    elif sample[0]=="field" and collection_ui!=null:
+        var field=collection_ui.fields[sample[1]]
+        if field is Button:
+            field.pressed.emit()
+        else:
+            field.text=sample[2]
+    elif sample[0]=="key":
         play_key(int(sample[1]))
     elif sample[0]=="drag":
         var motion := InputEventMouseMotion.new()
@@ -185,6 +205,16 @@ func inject(sample: Array) -> void:
 
 func start(settings: Dictionary) -> void:
     info=settings.bench
+    if info.has("panel"):
+        if collection_ui==null:
+            picking=false
+            collection_ui=load("res://capture_panel.gd").new()
+            add_child(collection_ui)
+            collection_ui.setup(info)
+        collection_ui.refresh(info.panel)
+    elif collection_ui!=null:
+        collection_ui.queue_free()
+        collection_ui=null
     if automatic:
         for sample in info.get("input",[]):
             inject(sample)
@@ -192,9 +222,11 @@ func start(settings: Dictionary) -> void:
         settings.mode=selected
     super.start(settings)
     for node in get_children():
-        if node!=board and node!=edges:
+        if node!=board and node!=edges and node!=collection_ui:
             node.visible=not editing
-    board.visible=editing
+    board.visible=editing and collection_ui==null
+    if collection_ui!=null:
+        return
     if not editing:
         if not mounted:
             tips.text="WASD   Move      B   Build      C   Camera      Esc   Quit"

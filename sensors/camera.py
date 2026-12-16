@@ -78,6 +78,8 @@ def capture(link, snapshot, req):
             raise ProtocolError("invalid robot camera or field of view")
     setup = (tag["render_profile_id"], tuple(tag["modalities"]), req["binary"],
              digest([req["ids"], req["materials"]]), bool(req["probes"]))
+    if "condition" in req:
+        setup += (req["condition"]["target"],)
     if "play" in req:
         # Texture2DRD bindings stay valid for the lifetime of a fixed-size finder.
         setup += (tag["calibration_id"], req["play"]["quality"], req["play"]["auto"])
@@ -154,6 +156,16 @@ def decode(reply, snapshot, req):
                 K=tf.intrinsic(req["width"], req["height"], req["fov_y_rad"]).tolist(),
                 T_optical_from_world=tf.optical_from_world(snapshot.preview).tolist(),
                 time_ns=snapshot.time_ns, depth_unit="mm", depth_invalid=0)
+    if "condition" in req:
+        actual = result.get("condition", {})
+        expected = req["condition"]
+        if (not result["worker"] or not result["main_disabled"] or actual.get("target") != expected["target"]
+                or any(not math.isclose(actual.get(k,-1),expected[k],abs_tol=1e-6) for k in ("sun","tint"))):
+            raise ProtocolError("worker condition mismatch")
+        for name, node, pose in [("camera",result["capture_pose"],snapshot.preview.godot(engine_camera=True)),
+                                 *((b.name,reply["nodes"][b.name],b.pose.godot()) for b in snapshot.bodies)]:
+            if any(not np.allclose(node[k],v,atol=1e-6,rtol=0) for k,v in pose.items()):
+                raise ProtocolError("collection transform mismatch: "+name)
     if snapshot.arm is not None:
         poses = {}
         for name, actual, expected in [

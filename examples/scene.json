@@ -1,0 +1,8 @@
+{
+  "name": "variation", "mode": "scene", "target": "sample_13",
+  "sampling": "random", "count": 100, "seed": 725, "all_objects": true,
+  "distance": [0.7, 1.2], "azimuth": [140, 220], "elevation": [25, 48],
+  "aim": [-4, 4], "shift": [-0.025, 0.025], "yaw": [-15, 15],
+  "sun": [1, 4], "tint": [0.5, 1], "group": "bench-A",
+  "quota_mib": 1024, "validation": "collection", "writers": 2
+}

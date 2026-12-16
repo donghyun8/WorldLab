@@ -1,0 +1,5 @@
+{
+  "name": "fixed-lighting-study", "mode": "condition", "variable": "sun",
+  "target": "brick_15", "count": 10, "sampling": "uniform",
+  "sun": [0.25, 5.0], "width": 640, "height": 480, "validation": "strict"
+}
