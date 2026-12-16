@@ -11,6 +11,8 @@
   <a href="#dataset-inventory">Dataset</a> ·
   <a href="#model-deployment">Deploy</a> ·
   <a href="#perception-experiment">Experiment</a> ·
+  <a href="#physical-environment">Physics</a> ·
+  <a href="#robot-grasping">Grasping</a> ·
   <a href="#embodied-ai">Embodied AI</a> ·
   <a href="#getting-started">Getting Started</a>
 </p>
@@ -97,7 +99,7 @@ flowchart LR
 | [Scene](examples/scene.json) | 카메라와 물체의 위치·회전, 조명 세기, 대상 색상을 지정한 범위에서 바꿉니다. |
 | [Condition](examples/condition.json) | 기준 장면에서 조명, 색상, 거리, 회전, 가림 물체의 위치 중 한 가지만 바꿉니다. |
 
-게임과 [Python SDK](sdk/capture.py)는 같은 수집 코드를 사용합니다. 기준 배치, 시드, 샘플 순서, 실제 적용된 값과 거부 사유를 기록해 같은 조건을 다시 구성할 수 있습니다. 현재 작업대는 무중력 환경이며 각 촬영 시점에 물체를 독립적으로 재배치합니다.
+게임과 [Python SDK](sdk/capture.py)는 같은 수집 코드를 사용합니다. 기준 배치, 시드, 샘플 순서, 실제 적용된 값과 거부 사유를 기록해 같은 조건을 다시 구성할 수 있습니다. Auto Capture 작업대는 무중력 환경이며 각 촬영 시점에 물체를 독립적으로 재배치합니다.
 
 ## Dataset Inventory
 
@@ -153,6 +155,60 @@ Studio 01에서 큐브와 원통, 마커 블록을 재배치하며 장면을 수
 
 [수집](experiments/collect_e.py) · [통제 조건](experiments/conditions_e.py) · [학습](experiments/train_e.py) · [재배치](experiments/deploy_e.py) · [같은 프레임에서 평가](experiments/eval_e.py)
 
+## Physical Environment
+
+![실제 중력 작업대에서 상자 세 개를 쌓은 뒤 속도와 접촉력을 확인하는 모습](media/physics.jpg)
+
+같은 작업장에 중력을 켜면 어떤 일이 생길까요? 파란 상자를 들어 올리고 회전시킨 다음, 아래 물체에 내려놓아 보세요. 접촉하는 순간에 멈춰서 속도와 접촉력을 읽고, 한 스텝씩 진행하며 카메라 관측이 어떻게 달라지는지 볼 수 있습니다.
+
+`Open-Physics.cmd` 또는 `python physical_mode.py`로 시작합니다. 기존 Build와 Auto Capture는 그대로 유지됩니다.
+
+| 조작 | 키 |
+|---|---|
+| 물체 선택 · 위치 변경 | Tab · A/D, S/W, Q/E 순서로 X, Y, Z |
+| 회전 | X, Y, Z · Shift를 누르면 반대 방향 |
+| 질량 · 마찰 | − 또는 = · F로 종류 선택 후 [ 또는 ] |
+| 실행과 정지 · 1 ms 진행 · 초기화 | Space · N · R |
+| RGB · Depth · Instance ID · 종료 | 1 · 2 · 3 · Esc |
+
+편집은 정지 상태에서만 가능합니다. 변경하면 현재 배치가 속도 0인 새 초기 상태가 되고, R은 최초 장면을 복원합니다. 물성은 실험용 추정값입니다. [Python 예제](examples/physical.py)는 짧게 토크를 가한 뒤 낙하와 적재를 기록하고 같은 입력을 재생해 결과를 대조합니다.
+
+```powershell
+& $python -m examples.physical captures/physics
+& $python verify_physics.py outputs/rigs
+& $python verify_physical_scene.py outputs/scene.json
+```
+
+한 작업장에서 낙하부터 정지까지 14개 시점을 비교했습니다. 게임과 렌더 워커의 RGB, FP32 깊이, ID가 모두 일치했습니다. 상자 3개를 쌓은 별도 시험에서는 1 ms 간격으로 계산했을 때 최대 침투가 2.32 mm, 정착 후에는 0.019 mm였습니다. 이 결과는 실제 물체의 마찰이나 로봇 파지 성능을 보장하지 않습니다.
+
+## Robot Grasping
+
+![OMX-F가 두 손가락의 접촉과 마찰로 노란 블록을 들어 올리는 실제 Studio 화면](media/omx.jpg)
+
+블록을 쥔 상태에서 마찰을 줄이면 언제 떨어질까요? [ROBOTIS OMX-F](https://docs.robotis.com/docs/systems/omx/simulation/)를 작업장에 배치하고, 같은 위치 명령을 반복하면서 손가락의 힘과 물체의 움직임을 기록했습니다.
+
+25 g 블록을 약 83 mm 들어 올려 1초간 유지하고 반대편에 내려놓았습니다. 기본 조건의 동일 초기화 5회에서 최종 위치 오차는 0.87 mm였습니다. 마찰을 낮춘 실험에서는 35 mm 올라간 뒤 손에서 빠졌습니다. 모두 가상 환경에서 얻은 결과입니다. 실제 기기의 힘과 모터 응답은 아직 대조하지 않았습니다.
+
+`Open-Robot.cmd` 또는 `python robot_mode.py`로 실행합니다. 처음에는 OMX-F가 선택된 채 정지해 있습니다.
+
+| 조작 | 키 |
+|---|---|
+| 초기화 후 Pick-and-Place 실행 | P |
+| 실행·일시정지 / 제어 한 주기 진행 / 초기화 | Space / N / R |
+| 로봇 선택 / 관절 선택 / 목표 각도 변경 | Tab / J / − 또는 = |
+| 아래를 향한 TCP 목표를 X, Y, Z로 5 mm씩 이동 | A/D, S/W, Q/E |
+| 그리퍼 개폐 / 고정·손목 카메라 전환 | G / C |
+| 센서 미리보기 / 종료 | 1·2·3 / Esc |
+
+정지 중에는 명령만 바뀝니다. N 또는 Space를 누르면 물리 상태와 카메라가 갱신됩니다. 자동 경로를 끝내거나 R로 복원하면 수동 조작으로 돌아갑니다.
+
+```powershell
+& $python -m examples.robot
+& $python -m examples.robot --record captures/omx
+```
+
+[SDK 예제](examples/robot.py)에서 관절과 손목을 제어하고 [기록 코드](sdk/robot_episode.py)에서 영상·관절 관측과 시뮬레이터 정답을 구분합니다. 로봇 원본과 변환한 GLB의 라이선스 및 출처는 [OMX-F 고지](assets/omx/NOTICE.txt)와 [Apache 2.0](assets/omx/LICENSE)을 참조하세요.
+
 ## Embodied AI
 
 카메라가 본 결과로 로봇의 다음 움직임을 정하고, 그 움직임이 다시 카메라 영상에 어떻게 나타나는지 확인하는 실험도 진행했습니다.
@@ -188,7 +244,7 @@ flowchart LR
 | 센서 관측과 물리 상태의 시간 차이 | 0 Tick |
 | 640×480 RGB-D-ID 자동 수집 · Strict | **33.44장/s** |
 | 640×480 RGB-D-ID 자동 수집 · Collection | **40.49장/s** |
-| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 141/141 PASS |
+| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 171/171 PASS (기존 161 + 매니퓰레이터 10) |
 
 폐루프 처리량은 두 관절 로봇의 제어 루프를 저장 없이 측정한 값입니다. 별도 YOLO11n 시험에서는 CUDA 320 입력으로 모델 단독 49.37건/s, 뷰파인더 동시 실행 24.81건/s를 측정했습니다. 라이브 모드는 대기 중인 오래된 프레임을 교체합니다.
 
@@ -374,4 +430,4 @@ DOFBOT Pro 원본과 변환 메시를 별도로 준비하는 실험입니다. �
 & $python -m pytest -q
 ```
 
-전체 시험은 Godot 창을 여러 번 엽니다. 141개는 Windows의 별도 모델 환경에서 선택 에셋 및 GPU 검증을 모두 포함한 수치입니다. P0-D의 실데이터 시험은 위 세 배치 예제로 만든 DB의 절대 경로를 `WORLDLAB_DB`에 설정합니다. CUDA 및 YOLO11n 체크포인트가 준비되어 있다면 `WORLDLAB_CUDA=1`을 설정하고 모델 환경의 Python으로 pytest를 실행합니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.
+전체 시험은 Godot 창을 여러 번 엽니다. 171개는 Windows의 별도 모델 환경에서 선택 에셋 및 GPU 검증을 모두 포함한 수치입니다. P0-D의 실데이터 시험은 위 세 배치 예제로 만든 DB의 절대 경로를 `WORLDLAB_DB`에 설정합니다. CUDA 및 YOLO11n 체크포인트가 준비되어 있다면 `WORLDLAB_CUDA=1`을 설정하고 모델 환경의 Python으로 pytest를 실행합니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.

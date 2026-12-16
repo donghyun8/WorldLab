@@ -27,6 +27,9 @@ def mjcf(scene):
     root = ET.Element("mujoco", model="WorldLab")
     ET.SubElement(root, "option", timestep=str(scene["timestep_ns"] / 1e9),
                   gravity=numbers(scene["gravity_m_s2"]), integrator="Euler")
+    if "physics" in scene:
+        from physics.materials import configure
+        configure(root.find("option"), scene)
     assets = ET.SubElement(root, "asset")
     world = ET.SubElement(root, "worldbody")
     view = scene["preview"]
@@ -67,7 +70,18 @@ def mjcf(scene):
             parent = ET.SubElement(world, "body", name=name, **pose)
             ET.SubElement(parent, "freejoint", name=name)
             pose = dict(mass=str(obj["mass_kg"]))
-        if shape == "mesh":
+        if "physics" in scene:
+            from physics.materials import material
+            material(parent, obj, scene["physics"], pose)
+        if (scene.get("physics",{}).get("box_collision")=="convex" and shape=="box"
+                and obj["role"]=="Interactive"):
+            # Exactly the same eight corners, using MuJoCo's convex collision path.
+            from itertools import product
+            half = np.array(obj["size_m"])/2
+            vertices = np.array(list(product((-1,1),repeat=3)))*half
+            ET.SubElement(assets,"mesh",name=name,vertex=numbers(vertices.ravel()))
+            ET.SubElement(parent,"geom",name=name,type="mesh",mesh=name,**pose)
+        elif shape == "mesh":
             ET.SubElement(assets, "mesh", name=name,
                           vertex=numbers(v for p in obj["vertices_m"] for v in p),
                           face=numbers(i for tri in obj["triangles"] for i in tri))

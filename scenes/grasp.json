@@ -1,0 +1,21 @@
+{
+  "base": "physical.json",
+  "scene_revision": 6,
+  "preview": {"position_m": [-0.505, -1.72, 1.33], "target_m": [-0.955, -1.19, 1.08]},
+  "omx": {
+    "source": "ROBOTIS-GIT/open_manipulator@1938884c7697fb3e9e5aefaea307f5b570dd6fa0",
+    "limits_deg": [[-270,360],[-120,90],[-120,90],[-100,100],[-270,270],[0,100],[-100,0]],
+    "base_m": [-1.06375,-1.19,0.9525],
+    "wrist_m": [0.02,0,0.146],
+    "control_ns": 10000000,
+    "sensor_ns": 50000000,
+    "grip_Nm": 0.2,
+    "radius_m": 0.205,
+    "yaw_rad": 0.34,
+    "lift_m": 0.083,
+    "open_rad": 0.52,
+    "speed": 1,
+    "approach_bias_m": 0
+  },
+  "payload": {"mass_kg":0.025,"size_m":[0.032,0.032,0.04],"friction":[0.8,0.0005,0.00005]}
+}

@@ -17,6 +17,7 @@ var request_start := 0
 var send_after := 0
 var last_request := 0
 var models := {}
+var physical_scene := false
 var finder = null
 var priming := {}
 var robot := {}
@@ -85,6 +86,13 @@ func _process(_delta: float) -> void:
         return
     var msg = JSON.parse_string(incoming.slice(0, end).get_string_from_utf8())
     incoming = incoming.slice(end + 1)
+    if msg is Dictionary and msg.has("physics_ui"):
+        if finder == null or not finder.has_method("poll_physics") or finder.shown.get("tag") != msg.last:
+            get_tree().quit(1)
+            return
+        var ack := {"last":msg.last,"poll":msg.poll,"controls":finder.poll_physics(msg.physics_ui)}
+        outgoing = (JSON.stringify(ack,"",false,true)+"\n").to_utf8_buffer()
+        return
     if not msg is Dictionary or not _apply(msg):
         get_tree().quit(1)
 
@@ -193,6 +201,7 @@ func _apply(msg: Dictionary) -> bool:
         return false
     last_request = int(msg.tag.request_id)
     if revision.is_empty():
+        physical_scene = msg.get("sensor",{}).get("physical",false)
         revision = msg.tag.scene_revision
         episode = msg.tag.get("episode_id", "")
         for obj in msg.objects:
@@ -248,6 +257,10 @@ func _apply(msg: Dictionary) -> bool:
             if msg.sensor.has("play"):
                 if msg.sensor.play.has("bench"):
                     finder = load("res://build_finder.gd").new()
+                elif msg.sensor.play.has("omx"):
+                    finder = load("res://omx_finder.gd").new()
+                elif msg.sensor.play.has("physical"):
+                    finder = load("res://physical_finder.gd").new()
                 elif msg.sensor.play.has("dofbot"):
                     finder = load("res://dofbot_finder.gd").new()
                 else:
@@ -320,7 +333,7 @@ func _after_draw() -> void:
         var data: Dictionary = sensor.readback(pending)
         if data.is_empty():
             return
-        if data.has("condition"):
+        if physical_scene or data.has("condition"):
             data["capture_pose"] = _read_pose(sensor.cameras.rgb)
         data["worker"] = worker
         data["main_disabled"] = get_viewport().disable_3d

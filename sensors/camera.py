@@ -27,7 +27,7 @@ def profile(renderer, lit=False, shadows=True, studio=False):
 
 
 def request(cfg, renderer, episode, size, clip, probes=(), *, modes=None, binary=False, lit=False, shadows=True, camera_id="preview"):
-    fov = FOV if camera_id == "preview" else math.radians(cfg["robot"]["cameras"][camera_id]["fov_deg"])
+    fov = FOV if camera_id == "preview" or (camera_id=="wrist" and "omx" in cfg) else math.radians(cfg["robot"]["cameras"][camera_id]["fov_deg"])
     if any("faces" in o for o in cfg["objects"]):
         raise ValueError("per-face marker materials are only used in Spike A")
     ids = {o["id"]: o["instance_id"] for o in cfg["objects"]}
@@ -87,7 +87,17 @@ def capture(link, snapshot, req):
         raise ProtocolError("sensor setup change requires a new connection")
     def receive(reply):
         if "play" not in req:
-            return decode(reply, snapshot, req)
+            arrays,meta = decode(reply, snapshot, req)
+            if req.get("physical"):
+                sensor = reply["sensor"]
+                if not sensor["worker"] or not sensor["main_disabled"]:
+                    raise ProtocolError("expected physical worker")
+                meta["bodies"] = {b.name:reply["nodes"][b.name] for b in snapshot.bodies}
+                for actual,expected in [(sensor["capture_pose"],snapshot.preview.godot(engine_camera=True)),
+                        *((meta["bodies"][b.name],b.pose.godot()) for b in snapshot.bodies)]:
+                    if any(not np.allclose(actual[k],v,rtol=0,atol=1e-6) for k,v in expected.items()):
+                        raise ProtocolError("physics transform mismatch")
+            return arrays,meta
         shown = reply["play"]["shown"]
         expected = snapshot.preview.godot(engine_camera=True)
         for field in expected:

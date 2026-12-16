@@ -150,6 +150,21 @@ class Link:
                     raise ProtocolError("unexpected extra reply")
                 return json.loads(buf.decode("utf-8"))
 
+    def poll_physics(self, ui):
+        """Paused input only. Never advances the committed render transaction."""
+        if self.presented is None or "physics" not in self.scene:
+            raise ProtocolError("no physical presentation")
+        self.serial += 1
+        key = str(self.serial)
+        try:
+            reply = self._exchange(dict(physics_ui=ui,last=self.last_good,poll=key))
+            if reply["last"]!=self.last_good or reply["poll"]!=key:
+                raise ProtocolError("stale physical controls")
+            return reply["controls"]
+        except Exception:
+            self.sock.close()
+            raise
+
     def reset(self, snapshot):
         if snapshot.scene_revision != self.revision + 1 or snapshot.simulation_tick != 0:
             raise ProtocolError("invalid reset")

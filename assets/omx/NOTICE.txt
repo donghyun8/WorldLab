@@ -1,0 +1,21 @@
+OMX-F model source and redistribution notice
+
+ROBOTIS-GIT/open_manipulator
+https://github.com/ROBOTIS-GIT/open_manipulator/tree/1938884c7697fb3e9e5aefaea307f5b570dd6fa0
+Apache License 2.0. See LICENSE in this directory.
+Package authors in open_manipulator_description/package.xml include
+Hye-Jong KIM, Sungho Woo, Wonho Yun and Woojin Wie.
+
+The original files are copied from the following locations.
+open_manipulator_description/mujoco/omx/omx.xml
+open_manipulator_description/meshes/omx_f/*.stl
+open_manipulator_description/urdf/omx_f/omx_f.urdf
+open_manipulator_bringup/config/omx_f_follower_ai/hardware_controller_manager.yaml
+
+WorldLab changes (2026-12-17)
+The original files are retained for reference in a different directory layout.
+The GLB files under godot/models/omx are derived from these STL files by
+assets/omx_mesh.py with unit and basis conversion, normals and new colors.
+physics/omx.py assembles a modified MJCF in memory with hardware envelope
+limits, split jaw collision hulls, contact settings and a virtual camera.
+These modifications and simulation results are not endorsed by ROBOTIS.

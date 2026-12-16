@@ -1,0 +1,18 @@
+{
+  "base": "build.json",
+  "scene_revision": 5,
+  "timestep_ns": 1000000,
+  "gravity_m_s2": [0, 0, -9.81],
+  "preview": {"position_m": [-2.08, -1.67, 1.61], "target_m": [-0.91, -1.23, 1.15]},
+  "physics": {
+    "source": "Synthetic SI lab settings. Standard Earth approximation. Uniform solids from catalog collision dimensions. No measured or vendor data.",
+    "box_collision": "convex", "solver": "Newton", "iterations": 80, "tolerance": 1e-10, "impratio": 10,
+    "contact": {"solref": [0.006, 1], "solimp": [0.95, 0.99, 0.001], "friction": [0.6, 0.002, 0.0001]}
+  },
+  "bodies": {
+    "sample_13": {"position_m": [-0.91, -1.04, 1.05], "mass_kg": 0.12},
+    "brick_15": {"position_m": [-0.91, -1.04, 1.215], "mass_kg": 0.12},
+    "spinner": {"position_m": [-0.91, -1.04, 1.405], "mass_kg": 0.12},
+    "drum_14": {"position_m": [-0.91, -1.52, 1.34], "mass_kg": 0.12}
+  }
+}
