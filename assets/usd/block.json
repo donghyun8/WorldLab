@@ -1,0 +1,58 @@
+{
+  "contact": {
+    "condim": 6,
+    "solimp": [
+      0.95,
+      0.99,
+      0.001,
+      0.5,
+      2.0
+    ],
+    "solref": [
+      0.006,
+      1.0
+    ]
+  },
+  "format": 1,
+  "fp32": {
+    "diagonal": [
+      5.466666607389925e-06,
+      5.466666607389925e-06,
+      4.266666564944899e-06
+    ],
+    "extent": [
+      0.03200000151991844,
+      0.03200000151991844,
+      0.03999999910593033
+    ],
+    "mass": 0.02500000037252903,
+    "sliding": 0.800000011920929
+  },
+  "prop": {
+    "color": "ffc233",
+    "friction": [
+      0.8,
+      0.0005,
+      5e-05
+    ],
+    "mass_kg": 0.025,
+    "semantic": "payload",
+    "size_m": [
+      0.032,
+      0.032,
+      0.04
+    ]
+  },
+  "sha256": "36a773a9edec8f882fafe618674d090e3e2e6c40a6ef4c8e74accc7fd7df9538",
+  "sources": {
+    ".thumbs/256x256/block.usda.png": "bf60da7bc0126b14d991bd76f62634511765e741eab143403f88e56637550981",
+    "block.usda": "8a9e93cebf19430faef56ebdd640f6161e90677f2154f167e2e3cd1bf9c80fa1",
+    "runnables/physics/mujoco.usda": "afe6890e1eb897f7f0792bd3f62026bf8aeade0c61880206effb0556fd9a227a"
+  },
+  "validation": [
+    "Robotics-Prop",
+    "4.0.0",
+    "CAP000_Core.MuJoCo.0-1-0",
+    "CAP003_RigidBody.MuJoCo.0-1-0"
+  ]
+}

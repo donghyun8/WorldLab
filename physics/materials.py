@@ -99,5 +99,7 @@ def material(parent,obj,p,attrs):
         attrs.pop("mass")
         ET.SubElement(parent,"inertial",pos=numbers(obj.get("com_m",[0]*3)),
                       mass=str(obj["mass_kg"]), fullinertia=numbers(inertia(obj)))
-    attrs.update(condim="6",priority=str(int(dynamic)),friction=numbers(friction),
-                 solref=numbers(c["solref"]),solimp=numbers(c["solimp"]))
+    # Keep the historical P1-A and archived Episode policy. New USD props use pairs.
+    params = obj.get("usd_contact",c)
+    attrs.update(condim=str(params.get("condim",6)), priority=str(int(dynamic and "usd_contact" not in obj)),
+                 friction=numbers(friction), solref=numbers(params["solref"]), solimp=numbers(params["solimp"]))

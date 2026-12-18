@@ -61,7 +61,8 @@ def measure(r,rows):
         settle=err[-1]<=.015 and abs(z[-1])<=.002 and np.linalg.norm(v[-1])<=.005)
     failed = [k for k,vv in checks.items() if not vv]
     mass = r.obj["mass_kg"]
-    mu = r.obj["friction"][0]
+    mu = next((pair["friction"][0] for pair in r.cfg.get("contact_pairs", ())
+               if pair["roles"]==["Prop", "GripperPad"]), r.obj["friction"][0])
     return dict(success=not failed,failed=failed,peak_lift_mm=float(max(z)*1000),min_hold_mm=z[hold].min()*1000,
         slip_mm=drift*1000,rotation_deg=angle,final_error_mm=err[-1]*1000,
         peak_depth_mm=depth.max()*1000,hold_depth_mm=depth[hold].max()*1000,

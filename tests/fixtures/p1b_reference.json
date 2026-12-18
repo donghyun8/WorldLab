@@ -1,0 +1,180 @@
+{
+  "commit": "d09209f",
+  "sha256": "2f45e564a5337e6b645ae0cdb69a5d667c3d1dec511cbf97cb8bb7f611462343",
+  "cases": {
+    "repeat0": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.08954629109002,
+      "final_error_mm": 0.8674035508457724
+    },
+    "repeat1": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.08954629109002,
+      "final_error_mm": 0.8674035508457724
+    },
+    "repeat2": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.08954629109002,
+      "final_error_mm": 0.8674035508457724
+    },
+    "repeat3": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.08954629109002,
+      "final_error_mm": 0.8674035508457724
+    },
+    "repeat4": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.08954629109002,
+      "final_error_mm": 0.8674035508457724
+    },
+    "hull": {
+      "success": false,
+      "failed": [
+        "settle"
+      ],
+      "peak_lift_mm": 77.88593313879323,
+      "final_error_mm": 23.29203236690273
+    },
+    "mass0.15": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 81.38802146262005,
+      "final_error_mm": 0.6420417355000784
+    },
+    "mass0.4": {
+      "success": false,
+      "failed": [
+        "lift",
+        "hold",
+        "transport",
+        "settle"
+      ],
+      "peak_lift_mm": 0.10418005614789075,
+      "final_error_mm": 135.84112433821443
+    },
+    "mu0.08": {
+      "success": false,
+      "failed": [
+        "lift",
+        "hold",
+        "transport",
+        "settle"
+      ],
+      "peak_lift_mm": 35.429603547271995,
+      "final_error_mm": 136.2993302177966
+    },
+    "mu0.02": {
+      "success": false,
+      "failed": [
+        "lift",
+        "hold",
+        "transport",
+        "settle"
+      ],
+      "peak_lift_mm": 0.09019000000000735,
+      "final_error_mm": 136.38997519024343
+    },
+    "width0.018": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.12318252907714,
+      "final_error_mm": 0.8452937880725065
+    },
+    "width0.085": {
+      "success": false,
+      "failed": [
+        "lift",
+        "hold",
+        "transport",
+        "release",
+        "settle"
+      ],
+      "peak_lift_mm": 0.6545340853367949,
+      "final_error_mm": 137.48730645734327
+    },
+    "offset0.012": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 82.90883756921565,
+      "final_error_mm": 3.3160338164374177
+    },
+    "offset0.055": {
+      "success": false,
+      "failed": [
+        "grasp",
+        "lift",
+        "hold",
+        "transport",
+        "settle"
+      ],
+      "peak_lift_mm": 0.3800660394799489,
+      "final_error_mm": 137.95896119117654
+    },
+    "torque0.03": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 82.91729632547042,
+      "final_error_mm": 1.0321386890219493
+    },
+    "torque0.007": {
+      "success": false,
+      "failed": [
+        "lift",
+        "hold",
+        "transport",
+        "settle"
+      ],
+      "peak_lift_mm": 0.22044590832439107,
+      "final_error_mm": 136.24051217722405
+    },
+    "speed4": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.71792401595059,
+      "final_error_mm": 1.8117491981441969
+    },
+    "speed12": {
+      "success": false,
+      "failed": [
+        "lift"
+      ],
+      "peak_lift_mm": 82.97744926127083,
+      "final_error_mm": 2.5334610563490303
+    },
+    "Newton_0.5": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.10724749357358,
+      "final_error_mm": 0.9054332419219061
+    },
+    "CG_1": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.08600563636239,
+      "final_error_mm": 0.8669675485905324
+    },
+    "CG_0.5": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 83.10764655693505,
+      "final_error_mm": 0.9003827099794222
+    },
+    "roll0.26": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 82.34576719416887,
+      "final_error_mm": 3.0509417152512883
+    },
+    "roll0.78": {
+      "success": true,
+      "failed": [],
+      "peak_lift_mm": 82.90265942450249,
+      "final_error_mm": 0.8521303386246368
+    }
+  }
+}

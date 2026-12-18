@@ -1,0 +1,96 @@
+#usda 1.0
+(
+    customLayerData = {
+        dictionary SimReady_Metadata = {
+            dictionary Variants = {
+                dictionary Physics = {
+                    dictionary MuJoCo = {
+                        string activateOption = "Enabled"
+                        string prim = "/Block"
+                        string variantSetName = "MuJoCo"
+                    }
+                }
+            }
+            float3 asset_extents = (0.032, 0.032, 0.04)
+            string asset_license = "WorldLab original"
+            string asset_name = "block"
+            string asset_type = "prop"
+            string author = "WorldLab"
+            string category = "rectangular cuboid"
+            double mass = 0.025
+            string qcode = "Q262959"
+            int rigid_body_count = 1
+            string source_file = "block.usda"
+            string usd_date_generated = "2026-12-19"
+        }
+        string asset_name = "block"
+        string asset_type = "prop"
+        string creator = "WorldLab P1-B"
+        string source_file = "block.usda"
+        string usd_date_generated = "2026-12-19"
+    }
+    defaultPrim = "Block"
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Block" (
+    prepend apiSchemas = ["SemanticsLabelsAPI:class", "SemanticsLabelsAPI:wikidata_qcode", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    variants = {
+        string MuJoCo = "Disabled"
+    }
+    prepend variantSets = "MuJoCo"
+)
+{
+    point3f physics:centerOfMass = (0, 0, 0)
+    float3 physics:diagonalInertia = (0.0000054666666, 0.0000054666666, 0.0000042666666)
+    float physics:mass = 0.025
+    quatf physics:principalAxes = (1, 0, 0, 0)
+    bool physics:rigidBodyEnabled = 1
+    token[] semantics:labels:class = ["payload"]
+    token[] semantics:labels:wikidata_qcode = ["Q262959"]
+
+    def Mesh "Body" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+    )
+    {
+        float3[] extent = [(-0.016, -0.016, -0.02), (0.016, 0.016, 0.02)]
+        int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        int[] faceVertexIndices = [0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]
+        rel material:binding = </Block/Material>
+        normal3f[] normals = [(0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0)] (
+            interpolation = "faceVarying"
+        )
+        uniform token physics:approximation = "convexHull"
+        point3f[] points = [(-0.016, -0.016, -0.02), (0.016, -0.016, -0.02), (0.016, 0.016, -0.02), (-0.016, 0.016, -0.02), (-0.016, -0.016, 0.02), (0.016, -0.016, 0.02), (0.016, 0.016, 0.02), (-0.016, 0.016, 0.02)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Material "Material" (
+        prepend apiSchemas = ["SemanticsLabelsAPI:material", "PhysicsMaterialAPI"]
+    )
+    {
+        token outputs:surface.connect = </Block/Material/Surface.outputs:surface>
+        float physics:dynamicFriction = 0.8
+        token[] semantics:labels:material = ["polymer"]
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (1.0, 0.539479489, 0.033104767)
+            token outputs:surface
+        }
+    }
+    variantSet "MuJoCo" = {
+        "Disabled" {
+
+        }
+        "Enabled" (
+            prepend payload = @./runnables/physics/mujoco.usda@
+        ) {
+
+        }
+    }
+}
+

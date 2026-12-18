@@ -7,6 +7,7 @@ import numpy as np
 
 from core import transforms as tf
 from physics.materials import physical_scene
+from physics import usd_block
 from physics.world import mjcf, numbers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,10 +16,16 @@ LINKS = tuple("link"+str(i) for i in range(8))
 FINGERS = LINKS[-2:]
 
 
-def scene():
+def scene(product=usd_block.PRODUCT, source=usd_block.SOURCE):
     settings = json.loads((ROOT/"scenes/grasp.json").read_bytes())
     cfg = physical_scene(ROOT/"scenes"/settings.pop("base"))
-    prop = settings.pop("payload")
+    if ROOT / settings.pop("payload") != usd_block.PRODUCT:
+        raise ValueError("unsupported P1-B prop")
+    data = usd_block.load(product, source)
+    prop = data["prop"]
+    cfg["usd_block"] = dict(source_hash=usd_block.digest(data["sources"]),
+                            default_friction=prop["friction"].copy())
+    prop["usd_contact"] = data["contact"]
     cfg.update(settings)
     p = cfg["omx"]
     tree = ET.parse(ASSETS/"omx.xml")
@@ -30,8 +37,8 @@ def scene():
         cfg["objects"].append(dict(id=name,asset="omx/"+mesh,shape="mesh",role="Interactive",
             color="ffffff",instance_id=300+i,articulated=True,semantic="omx_f"))
     q = p["yaw_rad"]
-    obj = dict(id="block",shape="box",color="ffc233",role="Interactive",instance_id=320,
-               omega_local_rad_s=[0]*3,semantic="payload",**prop)
+    obj = dict(id="block",shape="box",role="Interactive",instance_id=320,
+               omega_local_rad_s=[0]*3,**prop)
     obj.update(position_m=target(p,False,obj["size_m"][2]/2+.0001).tolist(),
                quat_xyzw=[0,0,float(-np.sin(q/2)),float(np.cos(q/2))])
     cfg["objects"].append(obj)
@@ -48,7 +55,7 @@ def vector(element,key="pos"):
     return np.fromstring(element.get(key),sep=" ")
 
 
-def assemble(cfg):
+def assemble(cfg, report=None):
     root = ET.fromstring(mjcf(cfg))
     p = cfg["omx"]
     src = ET.parse(ASSETS/"omx.xml")
@@ -87,6 +94,12 @@ def assemble(cfg):
                 ET.SubElement(root.find("asset"),"mesh",name=key,scale=".001 .001 .001",
                               vertex=numbers(pts.ravel()))
                 ET.SubElement(link,"geom",**dict(geom.attrib,name=key,mesh=key))
+    if "usd_block" in cfg:
+        pairs = usd_block.contact_pairs(root, cfg)
+        if report is not None:
+            report.extend(pairs)
+    elif "contact_policy" in cfg:
+        raise ValueError("missing compiled USD metadata")
     wrist = base.find(".//body[@name='link5']")
     tip = vector(wrist.find("body[@name='end_effector_link']"))
     R = tf.preview_rotation(p["wrist_m"],tip)

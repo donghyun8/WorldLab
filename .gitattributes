@@ -5,3 +5,5 @@
 *.png binary
 *.gif binary
 *.glb binary
+*.usda text eol=lf
+assets/usd/block.json text eol=lf

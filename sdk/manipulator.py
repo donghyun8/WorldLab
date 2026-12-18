@@ -30,7 +30,10 @@ class Manipulator:
     def __init__(self,cfg=None):
         self.cfg = deepcopy(cfg) if cfg else scene()
         self.p = self.cfg["omx"]
-        self.model = m = mj.MjModel.from_xml_string(assemble(self.cfg))
+        pairs = []
+        self.model = m = mj.MjModel.from_xml_string(assemble(self.cfg, pairs))
+        if pairs:
+            self.cfg["contact_pairs"] = pairs
         self.data = mj.MjData(m)
         self.dt_ns = self.cfg["timestep_ns"]
         self.control = self.p["control_ns"]//self.dt_ns

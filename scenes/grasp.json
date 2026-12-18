@@ -1,6 +1,6 @@
 {
   "base": "physical.json",
-  "scene_revision": 6,
+  "scene_revision": 7,
   "preview": {"position_m": [-0.505, -1.72, 1.33], "target_m": [-0.955, -1.19, 1.08]},
   "omx": {
     "source": "ROBOTIS-GIT/open_manipulator@1938884c7697fb3e9e5aefaea307f5b570dd6fa0",
@@ -17,5 +17,13 @@
     "speed": 1,
     "approach_bias_m": 0
   },
-  "payload": {"mass_kg":0.025,"size_m":[0.032,0.032,0.04],"friction":[0.8,0.0005,0.00005]}
+  "payload": "assets/usd/block.json",
+  "contact_policy": {
+    "id": "p1b-v1",
+    "interfaces": {
+      "GripperPad": {"approximation": "p1b_payload"},
+      "WorkSurface": {"approximation": "p1b_payload"}
+    },
+    "roles": {"Prop": "block", "GripperPad": ["link6", "link7"], "WorkSurface": "target_12"}
+  }
 }

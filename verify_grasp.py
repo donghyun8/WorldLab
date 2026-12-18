@@ -12,10 +12,14 @@ from sdk.manipulator import Manipulator, trajectory
 
 def trial(r,out,name):
     rows = []
+    motion = sha256()
+    def sample(w):
+        motion.update(w.data.qpos.tobytes()+w.data.qvel.tobytes())
+        rows.append(state(w,phase))
     for phase,q,g in trajectory(r):
         q[4] += r.p.get("test_roll_rad",0.)
         r.command(q,g)
-        r.advance(lambda w: rows.append(state(w,phase)))
+        r.advance(sample)
     result = measure(r,rows)
     digest = sha256()
     with gzip.open(out/(name+".jsonl.gz"),"wb",compresslevel=1) as f:
@@ -25,13 +29,16 @@ def trial(r,out,name):
             digest.update(line)
             f.write(line)
     result["trajectory_sha256"] = digest.hexdigest()
+    result["motion_sha256"] = motion.hexdigest()
+    result["ticks"] = len(rows)
     print(name,result["failed"],*[round(result[k],3) for k in
           ("peak_lift_mm","slip_mm","final_error_mm","peak_depth_mm","hold_depth_mm")],flush=True)
     return result
 
 
-def case(name):
-    cfg = scene()
+def case(name, cfg=None):
+    if cfg is None:
+        cfg = scene()
     obj,p = cfg["objects"][-1],cfg["omx"]
     if name=="hull":
         p["segmented"] = False

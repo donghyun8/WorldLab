@@ -13,6 +13,7 @@
   <a href="#perception-experiment">Experiment</a> ·
   <a href="#physical-environment">Physics</a> ·
   <a href="#robot-grasping">Grasping</a> ·
+  <a href="#openusd-and-simready">OpenUSD &amp; SimReady</a> ·
   <a href="#embodied-ai">Embodied AI</a> ·
   <a href="#getting-started">Getting Started</a>
 </p>
@@ -47,7 +48,9 @@ WorldLab은 물리 시뮬레이션을 담당하는 **MuJoCo**와 실시간 3D �
 
 ```mermaid
 flowchart LR
-    S["Scene Manifest"] --> M["MuJoCo"]
+    A["OpenUSD · Grasping Block"] -->|SimReady validation| B["Compiled Asset"]
+    B --> S["Scene Manifest"]
+    S --> M["MuJoCo"]
     S --> G["Godot"]
     P["Python Controller"] -->|Action| M
     M -->|State Snapshot| G
@@ -209,6 +212,51 @@ Studio 01에서 큐브와 원통, 마커 블록을 재배치하며 장면을 수
 
 [SDK 예제](examples/robot.py)에서 관절과 손목을 제어하고 [기록 코드](sdk/robot_episode.py)에서 영상·관절 관측과 시뮬레이터 정답을 구분합니다. 로봇 원본과 변환한 GLB의 라이선스 및 출처는 [OMX-F 고지](assets/omx/NOTICE.txt)와 [Apache 2.0](assets/omx/LICENSE)을 참조하세요.
 
+## OpenUSD and SimReady
+
+노란 블록을 OpenUSD로 옮겨도 그리퍼가 같은 높이에서 블록을 놓칠까요?
+
+[25 g 블록](assets/usd/block/block.usda)을 첫 에셋으로 삼아, 이전과 같은 로봇 명령을 주고 질량·마찰·접근 위치를 바꿔 가며 비교했습니다. **기본 동작 5회와 변형 실험 18회에서 성공 15회, 실패 8회를 그대로 재현했습니다.** 실패한 경우에는 파지, 상승, 유지, 이송, 해제, 정착 중 어느 단계에서 실패했는지도 일치했습니다.
+
+| 실험 조건 | 최고 상승 높이 | 최종 배치 오차 | 결과 |
+| --- | ---: | ---: | --- |
+| 25 g · 기본 조건 | 83.09 mm | 0.87 mm | 파지와 배치 성공 |
+| 25 g · 저마찰 | 35.43 mm | 136.30 mm | 들어 올리다 낙하 |
+| 400 g · 같은 그립 토크 | 0.10 mm | 135.84 mm | 하중 지지 실패 |
+
+[빌드 도구](tools/asset_pipeline.py)는 NVIDIA SimReady의 `Robotics-Prop 4.0.0` 필수 규칙과 MuJoCo의 `Core`, `RigidBody` 항목을 검사합니다. 기본 USD에 [MuJoCo 전용 레이어](assets/usd/block/runnables/physics/mujoco.usda)를 선택적으로 결합하고, [실험 설정](scenes/grasp.json)에 따라 블록과 그리퍼·작업 매트 사이의 접촉 조건을 기록합니다. 마찰값은 가상 실험용으로 설정했습니다.
+
+현재 지원하는 형상은 질량이 균일하게 분포한 직육면체 하나입니다. 같은 치수로 Godot은 화면에 보이는 상자를, MuJoCo는 여덟 꼭짓점의 볼록 충돌체를 만듭니다. 기본 장면은 저장소에 포함된 [컴파일 결과](assets/usd/block.json)를 사용하므로 **파지 실험만 실행할 때는 USD 도구를 설치할 필요가 없습니다.**
+
+<details>
+<summary>USD 원본을 수정하고 파지 실험을 다시 검증하려면</summary>
+
+Windows x64, Python 3.11 환경에서 처음 한 번만 설치합니다. 제작과 검증 도구가 서로 다른 OpenUSD 바이너리를 사용하므로 두 환경은 분리합니다.
+
+~~~powershell
+py -3.11 -m venv .venv
+.venv/Scripts/python.exe -m pip install -r tools/usd/runtime.lock
+foreach ($name in 'author','validation') {
+    py -3.11 -m venv ".tools/usd-$name"
+    & ".tools/usd-$name/Scripts/python.exe" -m pip install --only-binary=:all: -r "tools/usd/$name.lock"
+}
+~~~
+
+~~~powershell
+.venv/Scripts/python.exe tools/asset_pipeline.py build
+.venv/Scripts/python.exe tools/asset_pipeline.py verify
+.venv/Scripts/python.exe -m pytest tests/test_usd_block.py -v
+~~~
+
+`build`는 검사와 모델 컴파일이 모두 성공한 뒤에만 기존 파일을 교체합니다. `verify`는 같은 원본을 두 번 독립적으로 빌드하고 각 빌드로 23회씩 실험합니다.
+
+- 같은 PC와 버전에서 재빌드한 두 결과는 매 시뮬레이션 단계의 위치·속도 해시로 비교합니다.
+- [USD 도입 전 실험](tests/fixtures/p1b_reference.json)과 비교할 때는 최고 상승 높이와 최종 배치 오차가 각각 0.5 mm 이내로 일치하고, 성공 여부와 실패 단계가 같아야 합니다.
+
+원본 로그 두 세트에 약 0.5 GB가 필요합니다. 결과는 콘솔에 출력된 `outputs/usd-…` 폴더에서 확인할 수 있습니다.
+
+</details>
+
 ## Embodied AI
 
 카메라가 본 결과로 로봇의 다음 움직임을 정하고, 그 움직임이 다시 카메라 영상에 어떻게 나타나는지 확인하는 실험도 진행했습니다.
@@ -244,7 +292,7 @@ flowchart LR
 | 센서 관측과 물리 상태의 시간 차이 | 0 Tick |
 | 640×480 RGB-D-ID 자동 수집 · Strict | **33.44장/s** |
 | 640×480 RGB-D-ID 자동 수집 · Collection | **40.49장/s** |
-| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 171/171 PASS (기존 161 + 매니퓰레이터 10) |
+| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 191/191 PASS (기존 171 + USD 20, 분리 실행) |
 
 폐루프 처리량은 두 관절 로봇의 제어 루프를 저장 없이 측정한 값입니다. 별도 YOLO11n 시험에서는 CUDA 320 입력으로 모델 단독 49.37건/s, 뷰파인더 동시 실행 24.81건/s를 측정했습니다. 라이브 모드는 대기 중인 오래된 프레임을 교체합니다.
 
@@ -430,4 +478,4 @@ DOFBOT Pro 원본과 변환 메시를 별도로 준비하는 실험입니다. �
 & $python -m pytest -q
 ```
 
-전체 시험은 Godot 창을 여러 번 엽니다. 171개는 Windows의 별도 모델 환경에서 선택 에셋 및 GPU 검증을 모두 포함한 수치입니다. P0-D의 실데이터 시험은 위 세 배치 예제로 만든 DB의 절대 경로를 `WORLDLAB_DB`에 설정합니다. CUDA 및 YOLO11n 체크포인트가 준비되어 있다면 `WORLDLAB_CUDA=1`을 설정하고 모델 환경의 Python으로 pytest를 실행합니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.
+전체 시험은 Godot 창을 여러 번 엽니다. 기존 171개는 Windows의 별도 모델 환경에서 선택 에셋 및 GPU 검증을 모두 포함한 수치입니다. 추가 20개 중 실제 빌드를 실행하는 5개에는 위의 USD 도구가 필요합니다. P0-D의 실데이터 시험은 위 세 배치 예제로 만든 DB의 절대 경로를 `WORLDLAB_DB`에 설정합니다. CUDA 및 YOLO11n 체크포인트가 준비되어 있다면 `WORLDLAB_CUDA=1`을 설정하고 모델 환경의 Python으로 pytest를 실행합니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.

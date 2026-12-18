@@ -70,3 +70,6 @@ Thumbs.db
 *.weights
 *.tflite
 *.cache
+# Only the authored P1-B block is distributable.
+!/assets/usd/block/block.usda
+!/assets/usd/block/runnables/physics/mujoco.usda
