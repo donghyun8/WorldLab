@@ -21,6 +21,8 @@ func refresh(ui: Dictionary) -> void:
     status.text = ui.state
     detail.text = ui.detail
     footer.text = "P   Pick and place       SPACE   Run / Pause       N   Step       R   Reset           " + ui.message
+    if ui.get("recording", false):
+        footer.text = "REC    SPACE   Run / Pause      N   50 ms      P   Save & exit      R   Retry      ESC   Discard"
     legend.text = ui.view + "     /     " + NAMES[selected]
 
 func start(settings: Dictionary) -> void:

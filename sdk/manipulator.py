@@ -22,6 +22,12 @@ class RobotSnapshot(Snapshot):
     applied: tuple = ()
 
 
+def home(p):
+    if "home_radius_m" in p:
+        p = dict(p, radius_m=p["home_radius_m"], yaw_rad=0.)
+    return target(p, False, p["lift_m"]+.02)
+
+
 def pose(body):
     return Pose(tuple(body.xpos),tf.from_mj_quat(body.xquat))
 
@@ -103,7 +109,7 @@ class Manipulator:
         self.stopped = False
         m,d = self.model,self.data
         mj.mj_resetData(m,d)
-        self.desired = np.r_[self.ik(target(self.p,False,self.p["lift_m"]+.02)),self.p["open_rad"]]
+        self.desired = np.r_[self.ik(home(self.p)),self.p["open_rad"]]
         d.qpos[self.qadr] = np.r_[self.desired,-self.desired[-1]]
         d.ctrl[:] = self.desired
         mj.mj_forward(m,d)
@@ -178,7 +184,7 @@ def trajectory(robot):
             ("hold",1.,start,0.),("transport",1.25,end,0.),("arrive",.25,end,0.),
             ("lower",.8,b,0.),("release",.5,b,opened),("retreat",.7,end,opened),
             ("rest",.5,end,opened)]
-    prev,g = start,opened
+    prev,g = (home(p) if "home_radius_m" in p else start),opened
     for phase,duration,to,grip in path:
         rate = p["speed"] if phase in ("lift","transport") else 1
         n = max(1,round(duration/dt/rate))

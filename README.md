@@ -13,6 +13,7 @@
   <a href="#perception-experiment">Experiment</a> ·
   <a href="#physical-environment">Physics</a> ·
   <a href="#robot-grasping">Grasping</a> ·
+  <a href="#robot-demonstrations">Demonstrations</a> ·
   <a href="#openusd-and-simready">OpenUSD &amp; SimReady</a> ·
   <a href="#embodied-ai">Embodied AI</a> ·
   <a href="#getting-started">Getting Started</a>
@@ -212,6 +213,154 @@ Studio 01에서 큐브와 원통, 마커 블록을 재배치하며 장면을 수
 
 [SDK 예제](examples/robot.py)에서 관절과 손목을 제어하고 [기록 코드](sdk/robot_episode.py)에서 영상·관절 관측과 시뮬레이터 정답을 구분합니다. 로봇 원본과 변환한 GLB의 라이선스 및 출처는 [OMX-F 고지](assets/omx/NOTICE.txt)와 [Apache 2.0](assets/omx/LICENSE)을 참조하세요.
 
+## Robot Demonstrations
+
+손목 카메라에 블록이 보인 순간, 로봇은 어떤 명령을 받았을까요? Studio의 손목 RGB와 깊이, 물체 ID를 50 ms마다 저장하고, 그 사이 실행한 관절 명령 5개를 함께 기록합니다. 시연을 확정하기 전에 같은 명령을 MuJoCo에서 다시 실행해 접촉과 궤적을 확인합니다.
+
+25 g 블록을 옮긴 기본 시연은 6.95초 동안 관측 140개와 행동 139개를 남겼습니다. 마지막 관측에는 다음 행동이 없습니다. 그리퍼 접점 마찰만 0.08로 낮추면 블록이 69.72 mm 올라갔지만, 최종 수평 오차가 44.39 mm여서 배치에 실패했습니다. 두 기록 모두 원본에 남습니다.
+
+<details>
+<summary>시연 수집과 LeRobot v3.0 내보내기</summary>
+
+기존 Godot 실행 설정을 사용합니다. Python 3.11 환경을 수집과 내보내기로 분리합니다.
+
+```powershell
+py -3.11 -m venv .tools/p1c
+$sim = ".tools/p1c/Scripts/python.exe"
+& $sim -m pip install -r requirements-episodes.txt
+& $sim demo_episode.py captures/demos --seed 13
+& $sim demo_episode.py captures/demos --mode teleop
+```
+
+녹화 창에서는 Space로 시작·정지하고 N으로 50 ms를 전진합니다. 관절, TCP와 그리퍼는 위 조작표와 같습니다. **P**는 현재 입력을 한 주기 실행하고 저장합니다. R은 이번 기록을 폐기하고 같은 초기 조건으로 다시 시작합니다. Esc는 저장 없이 종료합니다. C는 화면 시점만 바꾸며 저장 카메라는 `--camera wrist` 또는 `--camera preview`로 선택합니다. 동기 저장 중 실제 시간은 가상 시간보다 느리게 흐를 수 있습니다.
+
+```powershell
+& $sim demo_episode.py captures/demos --seed 13 --radius-mm 5 --yaw-rad 0.03 --mass-g 23 27 --pad-mu 0.76 0.84 --table-mu 0.7 0.9 --perturb-mm 5
+& $sim demo_episode.py captures/demos --pad-mu 0.08 0.08
+& $sim demo_episode.py captures/demos --subscene
+& $sim -m pytest tests/test_episodes.py -v
+```
+
+기본 [환경](sdk/pick.py)은 20 Hz에서 팔 5축과 그리퍼의 목표 각도를 받아 100 Hz로 보간합니다. `--chunk`는 기존 제어 명령 5개를 직접 적용합니다. `--camera off`는 상태만 기록합니다. 기본 관측은 관절 위치 7개, 속도 7개, 직전 목표 6개입니다. 물체 자세와 목표는 SDK의 `privileged=True`에서만 별도 관측으로 제공됩니다.
+
+아래 예제는 기준 장면과 부분 장면, 교란 후 복구, 저마찰, 명령 묶음, 게임 입력을 실행합니다. 성공한 시연 중 기본 장면과 복구 시연을 선택합니다. 새 출력 폴더를 사용하세요.
+
+```powershell
+& $sim verify_episodes.py outputs/p1c
+$results = Get-Content outputs/p1c/results.json -Raw | ConvertFrom-Json
+$a = Join-Path outputs/p1c $results.base.path
+$b = Join-Path outputs/p1c $results.recovery.path
+py -3.11 -m venv .tools/lerobot
+$lr = ".tools/lerobot/Scripts/python.exe"
+& $lr -m pip install -r requirements-lerobot.txt
+& $lr export_episodes.py outputs/omx-v3 $a $b
+& $lr export_episodes.py outputs/omx-v3 $a $b --verify-only
+& $sim -m examples.episodes outputs/omx-v3 $a $b
+```
+
+[내보내기](export_episodes.py)는 공식 LeRobotDataset 0.4.4와 PyTorch DataLoader로 전체 샘플을 다시 읽고 경계 패딩을 검사합니다. 동일 카메라의 성공한 20 Hz 시연만 받습니다. 교란을 주기 전 전문가 목표를 학습 라벨로 선택합니다. 실제 실행 명령과 접촉력, 무손실 PNG 깊이(mm) 및 ID는 원본에 유지합니다. [원본 감사](sdk/episodes.py)의 `audit(path)`로 실험을 재생할 수 있습니다. 마지막 예제는 내보낸 목표를 재생합니다. 모델 학습은 수행하지 않습니다.
+
+</details>
+
+## State Behavior Cloning
+
+같은 블록을 다른 곳에 놓아도 로봇이 옮길 수 있을까요? 팔은 항상 같은 곳에서 출발하고, 블록과 목적지는 독립적으로 정했습니다. 작은 범위에서는 전문가 궤적 50개를 평균한 명령만 반복해도 50번 모두 성공했습니다. 반경 편차를 ±20 mm, 방위각 편차를 ±0.15 rad로 키우자 같은 방법의 성공 횟수는 5번으로 줄었습니다.
+
+이 범위에서 [시연 40개](experiments/bc_collect.py)로 학습한 정책을 새로운 배치 30개에 적용했습니다. 블록 자세와 목적지를 포함한 24개 값으로 다음 명령 하나를 예측한 정책은 한 번도 배치에 성공하지 못했습니다. 같은 입력으로 앞으로 1.2초 동안의 명령을 한 번에 예측한 정책은 **23/30**회 성공했습니다. 접근 중 한 번 명령에 교란을 주면 **19/30**회였습니다. 두 정책 모두 시뮬레이터의 물체 상태를 사용합니다.
+
+<details>
+<summary>상태 정책 학습과 MuJoCo 평가 재현하기</summary>
+
+위의 두 Python 환경과 새 출력 경로를 사용합니다. 학습에는 PyTorch가 추가로 필요합니다. 실험에는 RTX 3070과 PyTorch 2.7.1+cu128을 사용했습니다. 환경과 배치 평가에는 PyTorch가 필요 없습니다.
+
+```powershell
+py -3.11 -m venv .tools/state-bc
+$bc = ".tools/state-bc/Scripts/python.exe"
+& $bc -m pip install -r requirements-episodes.txt
+& $bc -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+$root = "outputs/p1d"
+$env:OPENBLAS_NUM_THREADS = "1"
+& $sim -m experiments.bc_screen $root
+& $sim -m experiments.bc_collect $root
+& $lr -m experiments.bc_export $root
+& $bc -m experiments.bc_train $root
+& $sim -m experiments.bc_eval $root --split val
+& $sim -m experiments.bc_hold $root
+& $sim -m experiments.bc_eval $root --split test
+& $sim -m experiments.bc_diagnose $root
+& $sim -m examples.replay_state $root --seed 3000
+```
+
+마지막 명령은 Godot에서 [정책을 실행](examples/replay_state.py)하고 매 시점의 명령, 관절 위치, 블록 위치를 로컬 평가 기록과 대조합니다. 환경이 달라지면 수치가 달라질 수 있습니다. 평가 디렉터리는 덮어쓰지 않습니다. 새 모델을 평가할 때는 새 실험 경로를 사용하세요.
+
+[관측 규약](sdk/bc_features.py)은 관절 위치·속도 14개, 물체와 목표를 더한 24개, 직전 명령까지 더한 30개를 구분합니다. [평가 코드](experiments/bc_eval.py)는 시드별 성공 여부와 경로를 함께 저장합니다. 결과는 가상 OMX-F 한 종류와 25 g 블록에 한정됩니다.
+
+수동 시연은 `demo_episode.py captures/demos --mode teleop --teleop-ram-mib 512`로 원본 센서를 메모리에 모아 종료 시 검증·저장할 수 있습니다. 비정상 종료 시 저장 전 프레임은 유실됩니다. 상태 정책의 시연 수집에는 영상과 메모리 버퍼를 사용하지 않습니다.
+
+</details>
+
+### State BC 재계획 실험
+
+정책이 더 자주 관측하면 더 잘 옮길 수 있을까요? 24개 행동을 예측하는 모델 하나로 24, 8, 4, 1개씩 실행한 뒤 다시 계획하는 방법을 비교했습니다. 매 시점에 예측을 갱신하고 같은 실행 시점에 해당하는 과거 예측들을 가중 평균하는 방식도 함께 시험했습니다.
+
+새로운 배치 50개에 학습 초기화 3개를 각각 적용했습니다. 24개 간격으로 학습해 24개씩 실행한 방법이 일반 조건 114/150회, 교란 조건 88/150회로 가장 높았습니다. 매 시점에서 학습하니 전체 시점의 예측 오차는 작아졌지만 같은 24개씩 실행했을 때 배치는 1/150회, 교란 시 4/150회에 그쳤습니다. 짧게 실행할수록 좋아지리라는 예상과 달랐습니다.
+
+검증 결과로 미리 선택한 한 모델은 새 배치에서 일반 32/50회, 교란 17/50회 성공했습니다. 첫 번째 일반 배치를 Godot에서 직접 추론해 명령 139개와 관절·물체 위치를 모두 대조했습니다.
+
+<details>
+<summary>재학습, 폐루프 비교, Godot 재배치</summary>
+
+위 실험의 원본과 v3 데이터, 기준 정책 및 평가 기록이 필요합니다. 아래 명령은 기존 실험을 읽고 새 경로에 결과를 남깁니다. 같은 레이아웃과 초기화 번호를 짝지어 비교합니다. 학습용 Python에는 PyTorch, PyArrow, MuJoCo 및 Gymnasium이 필요합니다.
+
+```powershell
+$base = "outputs/p1d"
+$next = "outputs/p1d2"
+$env:OPENBLAS_NUM_THREADS = "1"
+& $bc -m experiments.d2_train $base $next
+& $sim -m experiments.d2_eval $next --workers 6
+& $sim -m experiments.d2_report $next
+& $sim -m experiments.d2_offline $base $next
+& $sim -m experiments.d2_oracle $base $next
+& $sim -m examples.replay_d2 $next
+& $sim -m pytest tests/test_d2.py -v
+```
+
+[학습 코드](experiments/d2_train.py)는 시연의 마지막 목표를 반복해서 끝부분의 행동도 학습합니다. 교란을 관측하기 전에 미래의 복구 행동을 정답으로 주지 않도록 같은 배치의 일반 시연에서 해당 목표를 가져옵니다. [추론 코드](experiments/d2.py)는 각 시행마다 과거 예측을 비웁니다. [평가 코드](experiments/d2_eval.py)는 검증에서 선택한 모델과 가중치 해시를 고정한 후 새 배치 50개를 평가합니다. [재생 예제](examples/replay_d2.py)는 해당 모델로 직접 추론하고 기록과 대조합니다.
+
+기존 30개 배치의 포화 진단 명령은 `& $sim -m experiments.d2_clip $base "$next/clip.json"`입니다. 이 진단은 당시 P1-D의 동결 모델 및 시험 궤적과 정확히 일치할 때만 실행할 수 있습니다.
+
+</details>
+
+### State BC · 초기 이탈과 복구
+
+![학습한 상태 정책의 실제 시뮬레이션 재배치](media/state-bc.gif)
+
+검증에서 선택한 모델로 새 배치 5100을 실행한 장면입니다. 관절과 물체, 목표의 시뮬레이터 상태를 입력으로 사용했습니다. 이 모델은 시험 50회 중 38회 성공했습니다.
+
+학습 시간을 늘리거나 입력에 작은 노이즈를 주면 로봇이 자기 실수에서 회복할 수 있을까요? 새 배치 50개에 학습 초기화 3개를 적용했습니다. 24개 간격으로 학습하고 24개씩 실행한 기존 모델은 104/150회 블록을 옮겼습니다. 매 시점에서 학습한 모델은 4,000회 업데이트에서 5/150회, 43,438회에서 3/150회 성공했습니다. 긴 학습으로 첫 1초의 경로 오차는 줄었지만 이후 이동이 불안정했습니다.
+
+교란 직후 전문가에게서 제어를 넘겨받는 실험도 했습니다. 복구 시연을 절반 섞으면 200 ms 후 평균 경로 오차가 77.84 mm에서 40.83 mm로 줄었습니다. 일반 조건에서는 23.63 mm에서 37.54 mm로 커졌습니다. 두 정책 모두 교란 뒤 200 ms 시점에 2 mm 이내로 돌아온 사례는 없었습니다.
+
+<details>
+<summary>입력 교란, 학습 예산, 전문가 인계 실험 재현</summary>
+
+위 두 실험의 데이터와 동결한 정책·검증 파일을 사용합니다. 검증 30개 배치로 재생 모델을 선택하고, 별도 시험 배치에서 저장한 궤적과 실제 추론을 대조합니다.
+
+```powershell
+$last = "outputs/p1d3"
+& $sim -m experiments.d3_data $next $last
+& $bc -m experiments.d3_train $base $last
+& $sim -m experiments.d3_handoff $last 7
+& $sim -m experiments.d3_eval $last 7
+& $sim -m experiments.d3_report $last
+& $sim -m examples.replay_d3 $last --seed 5100
+& $bc -m pytest tests/test_d3.py
+```
+
+[학습](experiments/d3_train.py) · [정책 인계](experiments/d3_handoff.py) · [검증 및 시험](experiments/d3_eval.py) · [원본 대조](experiments/d3_report.py) · [Godot 재생](examples/replay_d3.py)
+
+</details>
+
 ## OpenUSD and SimReady
 
 노란 블록을 OpenUSD로 옮겨도 그리퍼가 같은 높이에서 블록을 놓칠까요?
@@ -292,7 +441,7 @@ flowchart LR
 | 센서 관측과 물리 상태의 시간 차이 | 0 Tick |
 | 640×480 RGB-D-ID 자동 수집 · Strict | **33.44장/s** |
 | 640×480 RGB-D-ID 자동 수집 · Collection | **40.49장/s** |
-| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 191/191 PASS (기존 171 + USD 20, 분리 실행) |
+| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 241/241 PASS (기존 230개와 신규 11개 통합 실행) |
 
 폐루프 처리량은 두 관절 로봇의 제어 루프를 저장 없이 측정한 값입니다. 별도 YOLO11n 시험에서는 CUDA 320 입력으로 모델 단독 49.37건/s, 뷰파인더 동시 실행 24.81건/s를 측정했습니다. 라이브 모드는 대기 중인 오래된 프레임을 교체합니다.
 
@@ -478,4 +627,4 @@ DOFBOT Pro 원본과 변환 메시를 별도로 준비하는 실험입니다. �
 & $python -m pytest -q
 ```
 
-전체 시험은 Godot 창을 여러 번 엽니다. 기존 171개는 Windows의 별도 모델 환경에서 선택 에셋 및 GPU 검증을 모두 포함한 수치입니다. 추가 20개 중 실제 빌드를 실행하는 5개에는 위의 USD 도구가 필요합니다. P0-D의 실데이터 시험은 위 세 배치 예제로 만든 DB의 절대 경로를 `WORLDLAB_DB`에 설정합니다. CUDA 및 YOLO11n 체크포인트가 준비되어 있다면 `WORLDLAB_CUDA=1`을 설정하고 모델 환경의 Python으로 pytest를 실행합니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.
+전체 시험은 Godot 창을 여러 번 엽니다. 기존 171개는 Windows의 별도 모델 환경에서 선택 에셋 및 GPU 검증을 모두 포함한 수치입니다. USD 추가 시험 20개 중 실제 빌드를 실행하는 5개에는 위의 USD 도구가 필요합니다. 시연 관련 12개는 gymnasium 1.2.3과 pyarrow 21.0.0을 설치한 환경에서 실행합니다. P0-D의 실데이터 시험은 위 세 배치 예제로 만든 DB의 절대 경로를 `WORLDLAB_DB`에 설정합니다. CUDA 및 YOLO11n 체크포인트가 준비되어 있다면 `WORLDLAB_CUDA=1`을 설정하고 모델 환경의 Python으로 pytest를 실행합니다. 공개 저장소에는 별도 DOFBOT Pro 모델을 포함하지 않았습니다. DOFBOT Pro 모델을 준비하지 않은 경우 해당 실험 두 개는 건너뜁니다.

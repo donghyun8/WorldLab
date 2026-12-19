@@ -48,6 +48,8 @@ def scene(product=usd_block.PRODUCT, source=usd_block.SOURCE):
 def target(p,goal,height):
     yaw = p["yaw_rad"]*(1 if goal else -1)
     r = p["radius_m"]
+    if goal and "goal_radius_m" in p:
+        r, yaw = p["goal_radius_m"], p["goal_yaw_rad"]
     return np.array(p["base_m"])+[-.01125+r*np.cos(yaw),r*np.sin(yaw),height]
 
 
