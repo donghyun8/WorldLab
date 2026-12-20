@@ -30,7 +30,9 @@ def read_episode(path, *, staged=False, contacts=True):
     meta = json.loads((root / "episode.json").read_bytes())
     obs = pq.read_table(root / "observations.parquet").to_pylist()
     table = pq.ParquetFile(root / "transitions.parquet")
-    fields = None if contacts else [k for k in table.schema_arrow.names if k != "contacts"]
+    fields = (
+        None if contacts else [k for k in table.schema_arrow.names if k != "contacts"]
+    )
     steps = table.read(columns=fields).to_pylist()
     table.close()
     if (meta["physics_hz"], meta["control_hz"], meta["fps"], meta["clock"]) != (
@@ -51,10 +53,18 @@ def read_episode(path, *, staged=False, contacts=True):
         or meta["reason"] != steps[-1]["reason"]
     ):
         raise ValueError("episode layout")
+    from sdk.rgb_pair_io import PAIR, validate
+
+    if meta["camera"] == PAIR:
+        validate(root, meta, obs)
     for i, row in enumerate(obs):
-        if row["frame_index"] != i or row["observation_tick"] != i * 50 or row["timestamp"] != i / 20:
+        if (
+            row["frame_index"] != i
+            or row["observation_tick"] != i * 50
+            or row["timestamp"] != i / 20
+        ):
             raise ValueError("observation grid")
-        if meta["camera"]:
+        if meta["camera"] and meta["camera"] != PAIR:
             frame = root / f"{i:05d}"
             if {p.name for p in frame.iterdir()} != {
                 "frame.json",
@@ -74,7 +84,8 @@ def read_episode(path, *, staged=False, contacts=True):
                 )
                 or set(row["sensor_sha256"]) != {"rgb", "depth", "instance_id"}
                 or any(
-                    m["checksums"][k]["pixels"] != row["sensor_sha256"][k] for k in ("rgb", "instance_id")
+                    m["checksums"][k]["pixels"] != row["sensor_sha256"][k]
+                    for k in ("rgb", "instance_id")
                 )
                 or m["time_ns"] != i * 50_000_000
                 or m["status"] != "committed"
@@ -87,8 +98,10 @@ def read_episode(path, *, staged=False, contacts=True):
             s["frame_index"] != i
             or s["chunk_id"] != i
             or s["source_observation_tick"] != i * 50
-            or [c["action_apply_tick"] for c in s["controls"]] != list(range(i * 50, i * 50 + 50, 10))
-            or (s["predicted_horizon"], s["executed_steps"], s["expired_steps"]) != (5, 5, 0)
+            or [c["action_apply_tick"] for c in s["controls"]]
+            != list(range(i * 50, i * 50 + 50, 10))
+            or (s["predicted_horizon"], s["executed_steps"], s["expired_steps"])
+            != (5, 5, 0)
             or not 0
             < row["observation_available_ns"]
             <= s["inference_start_ns"]

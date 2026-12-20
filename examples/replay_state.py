@@ -23,7 +23,17 @@ def replay(root, seed, dump):
     show(root, seed, dump, policy, profile, "E3C", "24 targets per decision")
 
 
-def show(root, seed, dump, policy, profile, name, description, trace_path=None):
+def show(
+    root,
+    seed,
+    dump,
+    policy,
+    profile,
+    name,
+    description,
+    trace_path=None,
+    scene_for_render=None,
+):
     if dump:
         dump.mkdir(parents=True, exist_ok=False)
     with (
@@ -37,7 +47,10 @@ def show(root, seed, dump, policy, profile, name, description, trace_path=None):
         ui.phase = f"State BC / {name}"
         ui.notice = f"Seed {seed}   /   Simulator GT   /   {description}"
         with connect(
-            env.r.cfg, renderer="forward_plus", gameplay=True, timeout=30
+            scene_for_render(env) if scene_for_render else env.r.cfg,
+            renderer="forward_plus",
+            gameplay=True,
+            timeout=30,
         ) as link:
             for step in range(len(actions) + 1):
                 if step:

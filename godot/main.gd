@@ -8,6 +8,8 @@ var nodes := {}
 var moving := {}
 var preview := Camera3D.new()
 var pending := {}
+var second_sensor
+var second_pose: Transform3D
 var revision := ""
 var last_tick := -1
 var sensor = null
@@ -251,9 +253,22 @@ func _apply(msg: Dictionary) -> bool:
         moving[id].global_transform = pose(msg.poses[id])
     preview.global_transform = pose(msg.preview)
     if msg.has("sensor"):
+        var pair: bool = msg.tag.has("cameras")
+        if pair:
+            if not worker or not physical_scene or msg.tag.cameras != ["wrist", "preview"] or msg.tag.camera_id != "wrist":
+                return false
+            if not msg.sensor.binary or msg.sensor.has("play") or msg.sensor.has("condition") or not msg.sensor.has("second_pose"):
+                return false
+            second_pose = pose(msg.sensor.second_pose)
+        if sensor != null and pair != (second_sensor != null):
+            return false
         if sensor == null:
             sensor = load("res://sensor.gd").new()
             sensor.setup(self, nodes, msg.sensor)
+            if pair:
+                # Separate viewport textures and effects, one scene, one set of GT layers.
+                second_sensor = load("res://sensor.gd").new()
+                second_sensor.setup(self, {}, msg.sensor, sensor)
             if msg.sensor.has("play"):
                 if msg.sensor.play.has("bench"):
                     finder = load("res://build_finder.gd").new()
@@ -278,6 +293,8 @@ func _apply(msg: Dictionary) -> bool:
             finder.start(msg.sensor.play)
         if finder == null or finder.mounted or not priming.is_empty():
             sensor.request(msg.sensor, preview.global_transform)
+            if pair:
+                second_sensor.request(msg.sensor, second_pose)
         robot = msg.sensor.get("robot", {})
         if not robot.is_empty() and not worker:
             preview.global_transform = pose(robot.overview)
@@ -330,6 +347,11 @@ func _after_draw() -> void:
         return
     var reply := _state(pending)
     if sensor != null:
+        if second_sensor != null:
+            for view_set in [sensor, second_sensor]:
+                for effect in view_set.effects.values():
+                    if effect.completed != view_set.generation:
+                        return
         var data: Dictionary = sensor.readback(pending)
         if data.is_empty():
             return
@@ -360,6 +382,21 @@ func _after_draw() -> void:
             if robot.get("fault","") == "wrong_id":
                 reply.tag.request_id = "-1"
         reply["sensor"] = data
+        if second_sensor != null:
+            var second_tag := pending.duplicate(true)
+            second_tag.camera_id = pending.cameras[1]
+            var other: Dictionary = second_sensor.readback(second_tag)
+            if other.is_empty():
+                sensor.payload.clear()
+                return
+            other["capture_pose"] = _read_pose(second_sensor.cameras.rgb)
+            other["worker"] = worker
+            other["main_disabled"] = get_viewport().disable_3d
+            other["vsync"] = data.vsync
+            other["engine_us"] = Time.get_ticks_usec() - request_start
+            reply["additional"] = {"preview":other}
+            sensor.payload.append_array(second_sensor.payload)
+            second_sensor.payload.clear()
     outgoing = (JSON.stringify(reply, "", false, true) + "\n").to_utf8_buffer()
     if sensor != null and sensor.binary:
         outgoing.append_array(sensor.payload)
@@ -415,6 +452,8 @@ func _exit_tree() -> void:
         finder.release()
     if sensor != null:
         sensor.release()
+    if second_sensor != null:
+        second_sensor.release()
 
 func _arm_display() -> void:
     get_viewport().msaa_3d = Viewport.MSAA_4X

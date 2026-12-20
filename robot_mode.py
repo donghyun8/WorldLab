@@ -97,7 +97,7 @@ class Panel:
             link.reset(snap)
         if link.last_tick==snap.simulation_tick:
             return link.poll_physics(self.hud(key)),None,{}
-        req = camera_request(self.r.cfg,self.uid,self.camera)
+        req = camera_request(link.scene,self.uid,self.camera)
         play = dict(settings(auto=auto,mounted=True,trigger=trigger,dump=dump),omx=self.hud(key))
         return frame(link,snap,req,play)
 

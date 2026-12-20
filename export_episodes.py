@@ -21,6 +21,7 @@ from torch.utils.data import DataLoader
 
 from sdk.bc_features import GOALS, NAMES, contract, from_row
 from sdk.episode_io import checksum, read_episode
+from sdk.rgb_pair_io import CAMERAS, PAIR, SHAPE, pixels as pair_pixels
 
 REPO = "worldlab/omx-f"
 
@@ -30,12 +31,20 @@ def rgb(path, i):
         return np.array(image)
 
 
-def features(key, shape, profile="legacy"):
+def image_keys(camera):
+    cameras = CAMERAS if camera == PAIR else ([camera] if camera else [])
+    return ["observation.images." + c for c in cameras]
+
+
+def features(keys, shape, profile="legacy"):
     state = NAMES[profile]
     return {
         "observation.state": dict(dtype="float32", shape=(len(state),), names=state),
         "action": dict(dtype="float32", shape=(6,), names=GOALS),
-        **({key: dict(dtype="image", shape=shape, names=["height", "width", "channel"])} if key else {}),
+        **{
+            key: dict(dtype="image", shape=shape, names=["height", "width", "channel"])
+            for key in keys
+        },
         "next.done": dict(dtype="bool", shape=(1,), names=None),
         "next.reward": dict(dtype="float32", shape=(1,), names=None),
     }
@@ -59,29 +68,42 @@ def export(paths, dest, profile="legacy", split_name="unspecified"):
                 or (visual and not meta["camera"])
                 or meta["source"] not in {"expert", "teleop"}
             ):
-                raise ValueError("only successful 20 Hz targets with matching modalities")
+                raise ValueError(
+                    "only successful 20 Hz targets with matching modalities"
+                )
             if any(s["episode_id"] == meta["episode_id"] for s in sources):
                 raise ValueError("duplicate episode")
             if writer is None:
                 camera = meta["camera"] if visual else None
-                key = "observation.images." + camera if visual else None
+                keys = image_keys(camera)
+                shape = (
+                    SHAPE if camera == PAIR else rgb(path, 0).shape if visual else None
+                )
                 writer = LeRobotDataset.create(
                     REPO,
                     20,
-                    features(key, rgb(path, 0).shape if visual else None, profile),
+                    features(keys, shape, profile),
                     root=staging,
                     robot_type="omx_f",
                     use_videos=False,
                 )
             if visual and meta["camera"] != camera:
                 raise ValueError("mixed cameras")
+            views = pair_pixels(path) if camera == PAIR else None
             for i, step in enumerate(steps):
                 writer.add_frame(
                     {
                         "observation.state": from_row(profile, obs[i], meta),
                         "action": np.asarray(step["action"], np.float32),
-                        **({key: rgb(path, i)} if visual else {}),
-                        "next.done": np.array([step["terminated"] or step["truncated"]]),
+                        **{
+                            key: np.array(views[i, j])
+                            if views is not None
+                            else rgb(path, i)
+                            for j, key in enumerate(keys)
+                        },
+                        "next.done": np.array(
+                            [step["terminated"] or step["truncated"]]
+                        ),
                         "next.reward": np.array([step["reward"]], np.float32),
                         "task": meta["instruction"],
                     }
@@ -121,7 +143,10 @@ def verify(paths, dest):
     """Reopen through the official reader and compare *every* training sample with native data."""
     torch.set_num_threads(2)
     manifest = json.loads((dest / "worldlab.json").read_bytes())
-    if json.loads((dest / "meta" / "info.json").read_bytes())["codebase_version"] != "v3.0":
+    if (
+        json.loads((dest / "meta" / "info.json").read_bytes())["codebase_version"]
+        != "v3.0"
+    ):
         raise ValueError("LeRobot format mismatch")
     data = LeRobotDataset(REPO, root=dest, download_videos=False)
     profile = manifest.get("observation_profile", "legacy")
@@ -129,9 +154,9 @@ def verify(paths, dest):
         manifest.get(k) != v for k, v in contract(profile).items()
     ):
         raise ValueError("observation profile mismatch")
-    key = "observation.images." + manifest["camera"] if manifest["camera"] else None
+    keys = image_keys(manifest["camera"])
     if (
-        bool(key) != (profile in ("vision", "legacy"))
+        bool(keys) != (profile in ("vision", "legacy"))
         or data.features["observation.state"]["names"] != NAMES[profile]
     ):
         raise ValueError("feature contract")
@@ -142,7 +167,7 @@ def verify(paths, dest):
         != {
             "observation.state",
             "action",
-            *([key] if key else []),
+            *keys,
             "next.done",
             "next.reward",
             "timestamp",
@@ -155,25 +180,31 @@ def verify(paths, dest):
         raise ValueError("unexpected keys, frequency or count")
 
     def expected():
-        for e, (path, source) in enumerate(zip(paths, manifest["sources"], strict=True)):
+        for e, (path, source) in enumerate(
+            zip(paths, manifest["sources"], strict=True)
+        ):
             meta, obs, steps = read_episode(path, contacts=False)
             if source != dict(
-                episode_id=meta["episode_id"], sha256=checksum(path / "manifest.json"), steps=len(steps)
+                episode_id=meta["episode_id"],
+                sha256=checksum(path / "manifest.json"),
+                steps=len(steps),
             ):
                 raise ValueError("provenance mismatch")
+            if keys and manifest["camera"] != meta["camera"]:
+                raise ValueError("unexpected camera layout")
+            views = pair_pixels(path) if manifest["camera"] == PAIR else None
             for i, s in enumerate(steps):
-                yield e, i, path, meta, obs[i], s
+                yield e, i, path, meta, obs[i], s, views
 
     reference = iter(expected())
     count = 0
     for batch in DataLoader(data, batch_size=8, shuffle=False, num_workers=0):
-        pixels = (
+        pixels = [
             batch[key].mul(255).round().byte().permute(0, 2, 3, 1).numpy()
-            if key
-            else [None] * len(batch["action"])
-        )
-        for j, image in enumerate(pixels):
-            e, i, path, meta, row, s = next(reference)
+            for key in keys
+        ]
+        for j in range(len(batch["action"])):
+            e, i, path, meta, row, s, views = next(reference)
             for name, v in (
                 ("index", count),
                 ("episode_index", e),
@@ -184,12 +215,17 @@ def verify(paths, dest):
             ):
                 if batch[name][j].item() != v:
                     raise ValueError((name, count, batch[name][j], v))
-            np.testing.assert_array_equal(batch["action"][j].numpy(), np.float32(s["action"]))
+            np.testing.assert_array_equal(
+                batch["action"][j].numpy(), np.float32(s["action"])
+            )
             np.testing.assert_array_equal(
                 batch["observation.state"][j].numpy(), from_row(profile, row, meta)
             )
-            if batch["task"][j] != meta["instruction"] or (
-                key and not np.array_equal(image, rgb(path, i))
+            if batch["task"][j] != meta["instruction"] or any(
+                not np.array_equal(
+                    frames[j], views[i, c] if views is not None else rgb(path, i)
+                )
+                for c, frames in enumerate(pixels)
             ):
                 raise ValueError(("image/task", count))
             count += 1

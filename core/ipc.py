@@ -116,9 +116,17 @@ class Link:
                     else:
                         parts = response["sensor"]["passes"]
                     keys = message["tag"]["modalities"]
-                    if set(parts) != set(keys):
+                    groups = [parts]
+                    cameras = message["tag"].get("cameras")
+                    if cameras:
+                        extra = response.get("additional", {})
+                        if set(extra) != set(cameras[1:]):
+                            raise ProtocolError("missing or unexpected camera")
+                        groups.extend(extra[c]["passes"] for c in cameras[1:])
+                    if any(set(group) != set(keys) for group in groups):
                         raise ProtocolError("missing modality")
-                    lengths = [parts[key]["bytes"] for key in keys]
+                    buffers = [group[key] for group in groups for key in keys]
+                    lengths = [part["bytes"] for part in buffers]
                     total = sum(lengths)
                     if min(lengths) <= 0 or total > max_reply or len(payload) > total:
                         raise ProtocolError("bad payload length")
@@ -141,8 +149,8 @@ class Link:
                     if end >= deadline:
                         raise TimeoutError("late payload")
                     offset = 0
-                    for key, n in zip(keys, lengths):
-                        parts[key]["data"] = block[offset:offset+n]
+                    for part, n in zip(buffers, lengths):
+                        part["data"] = block[offset:offset+n]
                         offset += n
                     self.times = {"exchange_ms": (end-start)*1000}
                     return response
@@ -190,7 +198,7 @@ class Link:
             tag.update(sensor["tag"])
             message["sensor"] = sensor
             # RGBA8 + R32F + R16UI as base64 plus the usual pose envelope.
-            limit += 14 * sensor["width"] * sensor["height"]
+            limit += 14 * sensor["width"] * sensor["height"] * len(tag.get("cameras", [None]))
         try:
             self.attempt = tag
             self.received = self.missing_bytes = None

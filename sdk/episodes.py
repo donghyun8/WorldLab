@@ -15,6 +15,7 @@ import pyarrow.parquet as pq
 from sdk.demonstrate import Expert
 from sdk.episode_io import inventory, read_episode
 from sdk.pick import PickEnv, Reset
+from sdk.rgb_pair_io import PAIR, CAMERAS, Buffer, storage_bytes
 from sdk.robot_episode import boundary, camera_request
 from sensors.camera import digest
 from sensors.episode import recover
@@ -75,14 +76,39 @@ def audit(path, staged=False):
             raise ValueError("model mismatch")
         if "goal_m" in meta and meta["goal_m"] != env.task.goal.tolist():
             raise ValueError("goal mismatch")
-        if meta["camera"]:
+        if meta["camera"] == PAIR:
+            from sdk.paired_camera import visual_scene, pair_request
+            from core import transforms as tf
+
+            scene = visual_scene(env)
+            req = pair_request(scene, meta["episode_id"])
+            tag = dict(req["tag"], cameras=list(CAMERAS))
+            tag.pop("camera_id")
+            if tag != meta["tag"] or meta["visual_scene_hash"] != digest(scene):
+                raise ValueError("paired calibration mismatch")
+            headers = json.loads((Path(path) / "cameras.json").read_bytes())
+            K = tf.intrinsic(req["width"], req["height"], req["fov_y_rad"])
+        elif meta["camera"]:
             req = camera_request(env.r.cfg, meta["episode_id"], meta["camera"])
             if meta["tag"] != req["tag"]:
                 raise ValueError("camera mismatch")
         expert = Expert(env, meta["perturb_m"]) if meta["source"] == "expert" else None
         for i, row in enumerate(observations):
+            if meta["camera"] == PAIR:
+                for cam in CAMERAS:
+                    expected = tf.optical_from_world(env.r.observe(cam).preview)
+                    if not np.array_equal(
+                        headers[i][cam]["K"], K
+                    ) or not np.array_equal(
+                        headers[i][cam]["T_optical_from_world"], expected
+                    ):
+                        raise ValueError("paired pose mismatch")
             if digest(sample(env, obs)) != digest(
-                {k: v for k, v in row.items() if k not in ("observation_available_ns", "sensor_sha256")}
+                {
+                    k: v
+                    for k, v in row.items()
+                    if k not in ("observation_available_ns", "sensor_sha256")
+                }
             ):
                 raise ValueError(f"observation mismatch {i}")
             if i == len(steps):
@@ -140,6 +166,14 @@ def record(
     """One run. Operator is a context manager returning a tick-sampled callable."""
     from contextlib import nullcontext
 
+    pair = camera == PAIR
+    if pair:
+        from sdk.paired_camera import paired_camera, visual_scene
+
+        if operator or chunk or teleop_ram_mib or perturb_m:
+            raise ValueError("paired RGB supports nominal 20 Hz experts")
+        if storage_bytes(horizon + 1) > budget:
+            raise OSError("paired RGB budget too small")
     if teleop_ram_mib:
         if not operator or not camera or teleop_ram_mib < 0:
             raise ValueError("RAM buffering requires camera teleoperation")
@@ -154,7 +188,13 @@ def record(
         raise ValueError("empty instruction")
     root = Path(root)
     recover(root)
-    with PickEnv(profile=profile, partial=partial, chunk=chunk, horizon=horizon, camera=camera) as env:
+    with PickEnv(
+        profile=profile,
+        partial=partial,
+        chunk=chunk,
+        horizon=horizon,
+        camera=None if pair else camera,
+    ) as env:
         obs, _ = env.reset(seed=seed)
         available = time_ns()
         run = root / env.uid
@@ -166,15 +206,29 @@ def record(
         metrics = []
         pending = []
         try:
-            prepare(tmp, (horizon + 1) * SIZE[0] * SIZE[1] if camera else 0, horizon + 1, budget)
+            # prepare reserves 8 bytes per pixel plus per-frame metadata headroom.
+            pixels = (
+                storage_bytes(horizon + 1) // 8
+                if pair
+                else ((horizon + 1) * SIZE[0] * SIZE[1] if camera else 0)
+            )
+            prepare(tmp, pixels, horizon + 1, budget)
+            if pair:
+                buffer = Buffer(horizon + 1)
             agent = operator(env) if operator else nullcontext(Expert(env, perturb_m))
-            with agent as decide:
+            with agent as decide, paired_camera(env) if pair else nullcontext() as read:
                 while True:
                     i = len(steps)
-                    frames.append(dict(sample(env, obs), observation_available_ns=available))
-                    if camera:
+                    frames.append(
+                        dict(sample(env, obs), observation_available_ns=available)
+                    )
+                    if pair:
+                        frames[-1]["sensor_sha256"] = buffer.append(read())
+                        frames[-1]["observation_available_ns"] = time_ns()
+                    elif camera:
                         frames[-1]["sensor_sha256"] = {
-                            key: sha256(arr).hexdigest() for key, arr in env.arrays.items()
+                            key: sha256(arr).hexdigest()
+                            for key, arr in env.arrays.items()
                         }
                         pending.append((i, env.arrays, env.frame))
                         if not teleop_ram_mib or env.done:
@@ -226,7 +280,7 @@ def record(
                 reason=env.task.reason,
                 instruction=instruction,
                 camera=camera,
-                tag=env.request["tag"] if camera else None,
+                tag=buffer.tag if pair else (env.request["tag"] if camera else None),
                 mujoco=mujoco.__version__,
                 scene=env.r.cfg,
                 scene_hash=digest(env.r.cfg),
@@ -238,12 +292,28 @@ def record(
                 execution="all" if chunk else "linear_5",
                 decision_clock="wall_ns",
                 peak_lift_m=env.task.peak,
-                storage_mean_ms=float(np.mean([m["storage_ms"] for m in metrics])) if metrics else None,
+                storage_mean_ms=float(np.mean([m["storage_ms"] for m in metrics]))
+                if metrics
+                else None,
             )
+            if pair:
+                meta["visual_scene_hash"] = digest(visual_scene(env))
+                start = time_ns()
+                buffer.write(tmp)
+                meta["rgb_flush_ms"] = (time_ns() - start) / 1e6
+                del buffer
             for name, rows in [("observations", frames), ("transitions", steps)]:
-                pq.write_table(pa.Table.from_pylist(rows), tmp / (name + ".parquet"), compression="zstd")
-            (tmp / "episode.json").write_text(json.dumps(meta, allow_nan=False), encoding="utf8")
-            (tmp / "manifest.json").write_text(json.dumps(inventory(tmp)), encoding="utf8")
+                pq.write_table(
+                    pa.Table.from_pylist(rows),
+                    tmp / (name + ".parquet"),
+                    compression="zstd",
+                )
+            (tmp / "episode.json").write_text(
+                json.dumps(meta, allow_nan=False), encoding="utf8"
+            )
+            (tmp / "manifest.json").write_text(
+                json.dumps(inventory(tmp)), encoding="utf8"
+            )
             if sum(f.stat().st_size for f in tmp.iterdir() if f.is_file()) > budget:
                 raise OSError("episode quota exceeded")
             audit(tmp, staged=True)

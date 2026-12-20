@@ -14,6 +14,7 @@
   <a href="#physical-environment">Physics</a> ·
   <a href="#robot-grasping">Grasping</a> ·
   <a href="#robot-demonstrations">Demonstrations</a> ·
+  <a href="#vision-act">Vision ACT</a> ·
   <a href="#openusd-and-simready">OpenUSD &amp; SimReady</a> ·
   <a href="#embodied-ai">Embodied AI</a> ·
   <a href="#getting-started">Getting Started</a>
@@ -361,6 +362,99 @@ $last = "outputs/p1d3"
 
 </details>
 
+### State ACT와 두 카메라
+
+학습한 로봇이 마지막 동작까지 따라가려면 시연 끝을 어떻게 처리해야 할까요? 40개 시연에서 LeRobot ACT가 에피소드 끝을 넘긴 행동을 손실에서 제외할 때와 마지막 정지 명령을 반복해 학습할 때를 비교했습니다. 24스텝마다 다시 계획하는 조건에서 검증 성공은 59/90회와 78/90회였습니다. 두 방식 모두 같은 30개 배치와 초기화 3개를 사용했습니다.
+
+300개 시연으로 학습한 ACT는 매 50ms마다 새 계획과 이전 계획을 종합해 움직입니다. 기존 시험에서 136/150회(90.7%), 추가 시험에서 139/150회(92.7%) 최종 배치에 성공했습니다. 같은 배치에 기존 MLP를 적용한 결과는 104/150회와 112/150회였습니다. 이 실험에서는 블록과 목표 위치를 시뮬레이터에서 직접 읽었습니다.
+
+다음 실험에서는 블록과 목표 좌표를 정책 입력에서 빼고 **두 카메라 RGB와 관절 위치·속도 14개 값**로 ACT를 학습했습니다. 같은 시연 150개와 초기화 하나로 맞춰 비교했을 때, 시험 50회에서 Vision ACT는 45회, 상태 기반 ACT는 29회 배치에 성공했습니다. 이 한 번의 비교로 어느 입력이 더 우수한지 일반화하기는 어렵습니다. 관측과 추론, 물리 계산에 50ms가 넘게 걸린 주기도 18.6%였습니다.
+
+두 카메라는 한 시뮬레이션 틱을 공유합니다. 손목에 단 카메라와 작업대를 보는 고정 카메라로 목표 링과 블록이 얼마나 보이는지 50개 배치에서 확인했습니다. 고정 카메라에 보이는 링이 14픽셀까지 줄어든 순간에는 손목 카메라에 907픽셀이 남아 있었습니다. 시각 입력 검증은 실제 센서와 DataLoader를 사용했습니다.
+
+### Vision ACT
+
+노란 블록을 들어 녹색 링에 놓는 실험입니다. 로봇은 관절 위치와 속도 14개, 카메라 RGB로 다음 동작을 정합니다. 블록의 위치나 목표 좌표, 깊이, 물체 ID는 정책에 전달하지 않습니다.
+
+<p align="center">
+  <img src="media/vision-act.gif" width="640" alt="같은 순간의 손목과 고정 카메라로 본 ACT 정책의 블록 파지, 운반 및 배치">
+  <br>
+  <sub>왼쪽은 손목, 오른쪽은 고정 카메라입니다. 첫 신규 배치 5300에서 Dual17이 7.8초 만에 배치를 마쳤습니다. 실제 센서 입력을 10 fps로 표시했습니다.</sub>
+</p>
+
+**카메라를 하나만 쓴다면 어느 쪽이 유리할까요?** 같은 시연 150개로 관측을 달리해 학습했습니다. 표의 각 열은 초기 가중치가 다른 모델이 같은 신규 배치 50개에 도전한 결과입니다. 성공하려면 블록을 50 mm 이상 들어 1초 유지하고, 목표 반경 15 mm 안에 내려놓은 뒤 400 ms 동안 안정적으로 놓여 있어야 합니다.
+
+| 정책 입력 | 초기화 17 | 29 | 43 | 총 성공 | 초기화 간 표준편차 |
+|---|---:|---:|---:|---:|---:|
+| 손목 RGB + 관절 | 49 | 50 | 48 | **147/150 (98.0%)** | 1.6%p |
+| 손목·고정 RGB + 관절 | 48 | 47 | 48 | 143/150 (95.3%) | 0.9%p |
+| 고정 RGB + 관절 | 40 | 40 | 6 | 86/150 (57.3%) | 32.1%p |
+| 월드 좌표 GT + 관절 | 33 | 41 | 41 | 115/150 (76.7%) | 7.5%p |
+| TCP 로컬 좌표 GT + 관절 | 17 | 50 | 44 | 111/150 (74.0%) | 28.7%p |
+
+손목과 두 카메라가 함께 성공한 경우는 140회였습니다. 손목만 성공한 경우는 7회, 두 카메라만 성공한 경우는 3회입니다. 이 작업대에서는 손목 한 대로도 높은 성공률이 나왔습니다. 고정 카메라를 더했을 때 성능이 높아진다는 증거는 얻지 못했습니다.
+
+**블록 색만 바꿔도 차이가 났습니다.** 같은 두 카메라 모델(초기화 17)을 다시 학습하지 않고 평가했습니다. 노랑은 48/50, 하늘색은 32/50, 회색은 40/50 성공했습니다. 동일한 동작을 재생했을 때 깊이와 ID, 블록 밖 RGB는 같았습니다. 화면에 나타난 하늘색 블록은 노랑보다 약 3% 어두워 색상과 명도의 영향을 완전히 분리할 수는 없습니다.
+
+**20 Hz 제어**에는 매번 50 ms 이내에 관측과 추론, 물리 갱신을 마쳐야 합니다. RTX 3070에서 두 뷰를 한 번에 처리하고 FP32 CUDA Graph로 실행하자 기록 영상 두 편의 평균 추론 시간이 각각 22.04→3.89 ms, 21.24→3.86 ms로 줄었습니다. 기존 시험 50개의 6,988틱에서 명령, 관절 위치와 블록 위치가 모두 일치했습니다. 별도 벽시계 시험에서 1,361틱 중 첫 촬영 포함 212틱, 워커 예열 후 4틱이 마감을 넘겼습니다. 모든 주기에서 20 Hz를 충족하지는 못했습니다.
+
+<details>
+<summary>State ACT, 두 뷰 수집 및 관측별 폐루프 재현</summary>
+
+P1-D와 P1-D.3의 데이터·체크포인트 및 평가 결과가 필요합니다. `$act`는 Python 3.11, CUDA 지원 torch 2.7.1, torchvision 0.22.1과 [ACT 의존성](requirements-act.txt)을 갖춘 Python입니다. `$sim`은 기존 MuJoCo 환경, `$lr`은 LeRobot 내보내기 환경입니다. 실행 전에 Godot 경로를 지정합니다.
+
+```powershell
+$base = "outputs/p1d"
+$prev = "outputs/p1d3"
+$run = "outputs/p1e"
+$env:OPENBLAS_NUM_THREADS = "1"
+$env:OMP_NUM_THREADS = "1"
+& $sim -m experiments.act_data $prev $run 6
+& $act -m experiments.act_train $base $run
+& $act -m experiments.act_eval $run $prev --workers 4
+& $act -m experiments.act_bench $run
+& $sim -m experiments.paired_visibility $run $prev
+& $act -m experiments.act_report $run
+& $act -m examples.replay_act $run --seed 5200
+```
+
+아래 명령은 새 폴더에 무손실 RGB 두 뷰를 담은 소규모 시연을 만들고, 각 이미지가 원본과 일치하는지 다시 읽어 확인합니다.
+
+```powershell
+& $sim -m examples.paired_rgb "$run/rgb" --seed 1000 --profile "$run/profile.json"
+& $sim -m examples.paired_rgb "$run/rgb" --seed 1001 --profile "$run/profile.json"
+$episodes = (Get-ChildItem "$run/rgb/*/episode" -Directory).FullName
+& $lr export_episodes.py "$run/paired-v3" @episodes --profile vision
+& $lr -m experiments.act_image_check "$run/paired-v3"
+```
+
+두 카메라 학습은 앞의 2개를 포함해 150개 시연을 수집합니다. 첫 학습 시 torchvision의 ImageNet ResNet18 가중치가 필요합니다. 평가에서는 저장한 가중치와 실시간 RGB를 사용합니다.
+
+```powershell
+& $sim -m experiments.vision_collect $run
+& $act -m experiments.vision_act $run
+& $act -m experiments.vision_eval $run
+```
+
+기존 시험에서 사용한 시드를 분리해 두고, 관측별 비교는 5300~5349에서 수행합니다. 아래 명령은 위의 P1-E 학습과 평가 원본이 필요합니다. 기존 상태 모델 3개와 두 카메라 모델 1개를 재사용합니다. 같은 디렉터리에서는 완료된 평가의 체크섬을 대조합니다. 독립 재실행에는 새 출력 디렉터리를 사용합니다.
+
+```powershell
+$study = "outputs/p1e2"
+& $act -m experiments.e2_state $run $study
+& $act -m experiments.e2_views $run $study
+& $act -m experiments.e2_color $run $study
+& $act -m experiments.e2_control $run $study
+& $act -m experiments.e2_eval $run $study time
+& $act -m experiments.e2_eval $run $study pace warm blue gray val test
+& $act -m experiments.e2_report $run $study
+```
+
+[관측별 학습](experiments/e2_views.py) · [TCP 변환](experiments/e2_state.py) · [제어 및 추론](experiments/e2_control.py) · [폐루프](experiments/e2_eval.py) · [결과 대조](experiments/e2_report.py)
+
+[Vision ACT](experiments/vision_act.py) · [실시간 평가](experiments/vision_eval.py) · [상태 ACT](experiments/act_state.py) · [평가](experiments/act_eval.py) · [멀티뷰 캡처](sdk/paired_camera.py) · [가시성 검증](experiments/paired_visibility.py)
+
+</details>
+
 ## OpenUSD and SimReady
 
 노란 블록을 OpenUSD로 옮겨도 그리퍼가 같은 높이에서 블록을 놓칠까요?
@@ -416,7 +510,7 @@ foreach ($name in 'author','validation') {
   <sub>오른쪽 위는 제어에 사용하는 고정 카메라의 시점입니다.</sub>
 </p>
 
-고정 카메라의 RGB 영상에서 로봇 팔 끝의 자홍색 표식을 찾습니다. 제어기는 표식과 화면 속 목표 지점 사이의 오차를 계산해 다음 관절 각도를 조절합니다. 현재는 중력이 없는 수평면에서 두 관절 로봇과 색상 기반 제어기를 사용해 이 폐루프를 검증했습니다.
+고정 카메라의 RGB 영상에서 로봇 팔 끝의 자홍색 표식을 찾습니다. 제어기는 표식과 화면 속 목표 지점 사이의 오차를 계산해 다음 관절 각도를 조절합니다. 초기 실험에서는 중력이 없는 수평면에서 두 관절 로봇과 색상 기반 제어기를 사용해 이 폐루프를 검증했습니다.
 
 ```mermaid
 flowchart LR
@@ -441,7 +535,7 @@ flowchart LR
 | 센서 관측과 물리 상태의 시간 차이 | 0 Tick |
 | 640×480 RGB-D-ID 자동 수집 · Strict | **33.44장/s** |
 | 640×480 RGB-D-ID 자동 수집 · Collection | **40.49장/s** |
-| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 241/241 PASS (기존 230개와 신규 11개 통합 실행) |
+| 로컬 전체 회귀 테스트 · 선택 모델 포함 | 259/259 PASS · Gymnasium 경고 3건 |
 
 폐루프 처리량은 두 관절 로봇의 제어 루프를 저장 없이 측정한 값입니다. 별도 YOLO11n 시험에서는 CUDA 320 입력으로 모델 단독 49.37건/s, 뷰파인더 동시 실행 24.81건/s를 측정했습니다. 라이브 모드는 대기 중인 오래된 프레임을 교체합니다.
 

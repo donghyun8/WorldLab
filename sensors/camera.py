@@ -56,7 +56,18 @@ def request(cfg, renderer, episode, size, clip, probes=(), *, modes=None, binary
                 probes=[tf.world_to_godot(p).tolist() for p in probes])
 
 
-def capture(link, snapshot, req):
+def capture(link, snapshot, req, *, second=None):
+    if second is not None:
+        if (not req.get("physical") or not req.get("binary") or "play" in req
+                or req["profile"]["method"] != "forward_plus" or req.get("probes")
+                or (snapshot.camera_id, second.camera_id) != ("wrist", "preview")
+                or any(getattr(second,k) != getattr(snapshot,k) for k in
+                       ("scene_revision","simulation_tick","time_ns","bodies"))):
+            raise ProtocolError("invalid paired physical snapshot")
+        req = dict(req, tag=dict(req["tag"], cameras=["wrist","preview"]),
+                   second_pose=second.preview.godot(engine_camera=True))
+    elif "cameras" in req["tag"]:
+        raise ProtocolError("missing paired snapshot")
     settings = req["profile"]
     contract = profile(settings["method"], bool(settings["shadows"]),
                        settings["directional_shadows"], settings["version"] == "studio-v1")
@@ -78,6 +89,8 @@ def capture(link, snapshot, req):
             raise ProtocolError("invalid robot camera or field of view")
     setup = (tag["render_profile_id"], tuple(tag["modalities"]), req["binary"],
              digest([req["ids"], req["materials"]]), bool(req["probes"]))
+    if second is not None:
+        setup += (tuple(tag["cameras"]), tag["calibration_id"])
     if "condition" in req:
         setup += (req["condition"]["target"],)
     if "play" in req:
@@ -87,17 +100,15 @@ def capture(link, snapshot, req):
         raise ProtocolError("sensor setup change requires a new connection")
     def receive(reply):
         if "play" not in req:
-            arrays,meta = decode(reply, snapshot, req)
-            if req.get("physical"):
-                sensor = reply["sensor"]
-                if not sensor["worker"] or not sensor["main_disabled"]:
-                    raise ProtocolError("expected physical worker")
-                meta["bodies"] = {b.name:reply["nodes"][b.name] for b in snapshot.bodies}
-                for actual,expected in [(sensor["capture_pose"],snapshot.preview.godot(engine_camera=True)),
-                        *((meta["bodies"][b.name],b.pose.godot()) for b in snapshot.bodies)]:
-                    if any(not np.allclose(actual[k],v,rtol=0,atol=1e-6) for k,v in expected.items()):
-                        raise ProtocolError("physics transform mismatch")
-            return arrays,meta
+            primary = checked_view(reply, snapshot, req)
+            if second is None:
+                return primary
+            child = reply["additional"][second.camera_id]
+            if child["pid"] != reply["sensor"]["pid"]:
+                raise ProtocolError("different render workers")
+            child_reply = dict(reply, sensor=child, tag=dict(reply["tag"], camera_id=second.camera_id))
+            secondary = checked_view(child_reply, second, req)
+            return {snapshot.camera_id: primary, second.camera_id: secondary}
         shown = reply["play"]["shown"]
         expected = snapshot.preview.godot(engine_camera=True)
         for field in expected:
@@ -122,6 +133,20 @@ def capture(link, snapshot, req):
     result = link.apply(snapshot, sensor=req, decode=receive)
     link.sensor_setup = setup
     return result
+
+
+def checked_view(reply, snapshot, req):
+    arrays,meta = decode(reply, snapshot, req)
+    if req.get("physical"):
+        sensor = reply["sensor"]
+        if not sensor["worker"] or not sensor["main_disabled"]:
+            raise ProtocolError("expected physical worker")
+        meta["bodies"] = {b.name:reply["nodes"][b.name] for b in snapshot.bodies}
+        for actual,expected in [(sensor["capture_pose"],snapshot.preview.godot(engine_camera=True)),
+                *((meta["bodies"][b.name],b.pose.godot()) for b in snapshot.bodies)]:
+            if any(not np.allclose(actual[k],v,rtol=0,atol=1e-6) for k,v in expected.items()):
+                raise ProtocolError("physics transform mismatch")
+    return arrays,meta
 
 
 def decode(reply, snapshot, req):

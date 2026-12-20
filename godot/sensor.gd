@@ -72,13 +72,17 @@ func _triangles(mesh: Mesh) -> ArrayMesh:
     return result
 
 
-func setup(root: Node3D, nodes: Dictionary, config: Dictionary) -> void:
+func setup(root: Node3D, nodes: Dictionary, config: Dictionary, shared = null) -> void:
     var ids: Dictionary = config.ids
     var mark_corners: bool = not config.probes.is_empty()
     binary = config.get("binary", false)
     lit = config.profile.shadows > 0
     studio = config.profile.version == "studio-v1"
-    if studio:
+    if shared != null:
+        geometry = shared.geometry
+        rgb_materials = shared.rgb_materials
+        light = shared.light
+    if studio and shared == null:
         surface = ShaderMaterial.new()
         surface.shader = preload("res://studio.gdshader")
         surface.set_shader_parameter("labels", ImageTexture.create_from_image(Image.load_from_file("res://models/labels.png")))
@@ -86,7 +90,7 @@ func setup(root: Node3D, nodes: Dictionary, config: Dictionary) -> void:
         root.preview.environment.background_color = Color("aedafc")
         root.preview.environment.ambient_light_energy = 0.73
         root.preview.environment.ambient_light_color = Color("fff6e7")
-    if lit:
+    if lit and shared == null:
         var sun: DirectionalLight3D = root.get_node("Sun")
         light = sun
         sun.shadow_enabled = config.profile.directional_shadows
