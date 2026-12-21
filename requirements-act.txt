@@ -1,6 +1,8 @@
 # Python 3.11 on Windows. Install the CUDA wheels from the PyTorch cu128 index first.
 -r requirements-episodes.txt
 lerobot==0.4.4
+safetensors==0.8.0
+packaging>=23
 torch==2.7.1
 torchvision==0.22.1
 datasets==4.8.5

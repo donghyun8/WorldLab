@@ -128,8 +128,30 @@ def dataset(root, seeds):
     return paths, np.array(x), np.array(a, dtype=np.float32)
 
 
+class HostMaps(dict):
+    """CPU FP16 maps. Release resident views periodically without changing any data."""
+
+    def __init__(self, folder, shape):
+        self.folder = folder
+        self.shape = shape
+        self.reads = 0
+        self.remap()
+
+    def remap(self):
+        from math import prod
+
+        self.clear()
+        for key in KEYS:
+            self[key] = torch.from_file(
+                str(self.folder / (key + ".fp16")),
+                shared=True,
+                size=prod(self.shape),
+                dtype=torch.float16,
+            ).view(self.shape)
+
+
 @torch.no_grad()
-def cache_maps(paths, net, proc):
+def cache_maps(paths, net, proc, *, host=False, on_episode=None, backing=None):
     # Only the deterministic, frozen RGB backbone is reused. All projections remain trainable.
     maps = None
     for i, path in enumerate(paths):
@@ -139,23 +161,54 @@ def cache_maps(paths, net, proc):
                 img = proc.rgb(rgb[start : min(start + 32, 139), j].copy())
                 features = net.model.backbone(img)["feature_map"].half()
                 if maps is None:
-                    maps = {
-                        k: torch.empty(
-                            (len(paths) * 139, *features.shape[1:]),
-                            device=proc.device,
-                            dtype=torch.float16,
-                        )
-                        for k in KEYS
-                    }
+                    shape = (len(paths) * 139, *features.shape[1:])
+                    if backing is None:
+                        maps = {
+                            k: torch.empty(
+                                shape,
+                                device="cpu" if host else proc.device,
+                                dtype=torch.float16,
+                            )
+                            for k in KEYS
+                        }
+                    else:
+                        # File-backed CPU tensors let Windows reclaim cold pages without
+                        # charging the entire feature cache against the system commit limit.
+                        if not host:
+                            raise ValueError("only CPU caches support backing files")
+                        maps = HostMaps(backing, shape)
                 pos = i * 139 + start
                 maps[key][pos : pos + len(img)].copy_(features)
+        if isinstance(maps, HostMaps) and (i + 1) % 8 == 0:
+            maps.remap()
+        if on_episode:
+            on_episode(i + 1)
         if (i + 1) % 10 == 0:
             print("cached", i + 1, flush=True)
     return maps
 
 
-def train(root, smoke=False):
-    folder = root / ("pilot" if smoke else "vision")
+def gather_maps(maps, ix):
+    # Keep the historical CUDA sampler and its random number stream unchanged.
+    # Allocate a fresh pinned batch. The CUDA allocator defers reuse until DMA completes.
+    if next(iter(maps.values())).device == ix.device:
+        return {k: v[ix] for k, v in maps.items()}
+    if isinstance(maps, HostMaps):
+        # Eight 128-sample paired batches touch at most 160 MiB of FP16 feature data.
+        if maps.reads % 8 == 0:
+            maps.remap()
+        maps.reads += 1
+    ids = ix.cpu()
+    result = {}
+    for k, v in maps.items():
+        batch = torch.empty((len(ids), *v.shape[1:]), dtype=v.dtype, pin_memory=True)
+        torch.index_select(v, 0, ids, out=batch)
+        result[k] = batch.to(ix.device, non_blocking=True)
+    return result
+
+
+def train(root, smoke=False, *, output=None, updates=None, progress=None):
+    folder = output or root / ("pilot" if smoke else "vision")
     folder.mkdir(exist_ok=True)
     if (folder / "model.json").exists():
         raise FileExistsError("checkpoint already committed")
@@ -168,10 +221,41 @@ def train(root, smoke=False):
     proc = Inputs(stats, "cuda")
     net = policy("cuda", True)
     maps = cache_maps(paths, net, proc)
-    fit_views(root, folder, seeds, paths, x, a, stats, net, maps, INIT, smoke, start)
+    fit_views(
+        root,
+        folder,
+        seeds,
+        paths,
+        x,
+        a,
+        stats,
+        net,
+        maps,
+        INIT,
+        smoke,
+        start,
+        updates=updates,
+        progress=progress,
+    )
 
 
-def fit_views(root, folder, seeds, paths, x, a, stats, net, maps, init, smoke, start):
+def fit_views(
+    root,
+    folder,
+    seeds,
+    paths,
+    x,
+    a,
+    stats,
+    net,
+    maps,
+    init,
+    smoke,
+    start,
+    *,
+    updates=None,
+    progress=None,
+):
     proc = Inputs(stats, "cuda", tuple(maps))
     chunks = [windows(xx, aa, H) for xx, aa in zip(x, a, strict=True)]
     pad = np.concatenate([pair[2] for pair in chunks])
@@ -185,7 +269,7 @@ def fit_views(root, folder, seeds, paths, x, a, stats, net, maps, init, smoke, s
         raw = net.predict_action_chunk({OBS_STATE: q[:2], **sample})
         net.model.backbone = Cached()
         cached = net.predict_action_chunk(
-            {OBS_STATE: q[:2], **{k: v[:2] for k, v in maps.items()}}
+            {OBS_STATE: q[:2], **{k: v[:2].to(q.device) for k, v in maps.items()}}
         )
         delta = (raw - cached).abs().max().item()
         torch.testing.assert_close(raw, cached, rtol=1e-4, atol=1e-4)
@@ -193,7 +277,6 @@ def fit_views(root, folder, seeds, paths, x, a, stats, net, maps, init, smoke, s
         OBS_STATE: q,
         ACTION: (actions - proc.a[0]) / (proc.a[1] + 1e-8),
         "action_is_pad": torch.zeros_like(torch.as_tensor(pad, device="cuda")),
-        **maps,
     }
     opt = torch.optim.AdamW(
         net.parameters(),
@@ -205,15 +288,19 @@ def fit_views(root, folder, seeds, paths, x, a, stats, net, maps, init, smoke, s
     net.train()
     curve = []
     prepared = perf_counter()
-    for step in range(1, (3 if smoke else STEPS) + 1):
+    for step in range(1, (updates or (3 if smoke else STEPS)) + 1):
         ix = torch.randint(len(q), (128,), generator=gen, device="cuda")
         opt.zero_grad(set_to_none=True)
-        loss, detail = net({k: v[ix] for k, v in batch.items()})
+        inputs = {k: v[ix] for k, v in batch.items()}
+        inputs.update(gather_maps(maps, ix))
+        loss, detail = net(inputs)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0, error_if_nonfinite=True)
         opt.step()
         schedule.step()
-        if step == 1 or step % 250 == 0:
+        if progress:
+            progress(step, loss.item())
+        if step == 1 or step % 250 == 0 or step == updates:
             curve.append(
                 dict(
                     step=step,
@@ -239,6 +326,8 @@ def fit_views(root, folder, seeds, paths, x, a, stats, net, maps, init, smoke, s
         warmup_s=prepared - start,
         total_s=perf_counter() - start,
         peak_mib=torch.cuda.max_memory_allocated() / 2**20,
+        map_device=str(next(iter(maps.values())).device),
+        map_bytes=sum(v.nbytes for v in maps.values()),
         padded=int(pad.sum()),
     )
     (folder / "model.json").write_text(json.dumps(meta, allow_nan=False))

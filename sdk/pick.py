@@ -1,7 +1,6 @@
 """Synchronous P1-C pick and place. No policy, renderer or training dependency at import."""
 
 from copy import deepcopy
-from dataclasses import dataclass
 from hashlib import sha256
 from typing import ClassVar
 from uuid import uuid4
@@ -10,57 +9,8 @@ import gymnasium as gym
 import numpy as np
 
 from physics.omx import FINGERS, LINKS, scene, target
+from sdk.layout import Reset
 from sdk.manipulator import Manipulator
-
-
-@dataclass(frozen=True)
-class Reset:
-    # Uniform synthetic ranges about the validated USD fixture, not measured properties.
-    radius_delta_m: float = 0.0
-    yaw_delta_rad: float = 0.0
-    mass_kg: tuple | None = None
-    pad_mu: tuple | None = None
-    table_mu: tuple | None = None
-    independent: bool = False
-
-    def sample(self, rng):
-        cfg = scene()
-        p = cfg["omx"]
-        if not (0 <= self.radius_delta_m < p["radius_m"] and 0 <= self.yaw_delta_rad < p["yaw_rad"]):
-            raise ValueError("invalid layout range")
-        radius, yaw = p["radius_m"], p["yaw_rad"]
-        p["radius_m"] += rng.uniform(-self.radius_delta_m, self.radius_delta_m)
-        p["yaw_rad"] += rng.uniform(-self.yaw_delta_rad, self.yaw_delta_rad)
-        if self.independent:
-            # Draw pick and drop independently around the same nominal fixture.
-            p["goal_radius_m"] = radius + rng.uniform(-self.radius_delta_m, self.radius_delta_m)
-            p["goal_yaw_rad"] = yaw + rng.uniform(-self.yaw_delta_rad, self.yaw_delta_rad)
-            p["home_radius_m"] = radius
-        block = next(o for o in cfg["objects"] if o["id"] == "block")
-        block["position_m"] = target(p, False, block["size_m"][2] / 2 + 0.0001).tolist()
-        a = -p["yaw_rad"] / 2
-        block["quat_xyzw"] = [0, 0, float(np.sin(a)), float(np.cos(a))]
-        # Recompile an independent model. materials.inertia derives the uniform box tensor.
-        if "inertia_kg_m2" in block or any(block.get("com_m", [])):
-            raise ValueError("only the centered uniform USD block is supported")
-        for key, bounds in (
-            ("mass", self.mass_kg),
-            ("GripperPad", self.pad_mu),
-            ("WorkSurface", self.table_mu),
-        ):
-            if bounds is None:
-                continue
-            lo, hi = bounds
-            if not 0 <= lo <= hi < np.inf or (key == "mass" and lo == 0):
-                raise ValueError("invalid physical range")
-            value = rng.uniform(lo, hi)
-            if key == "mass":
-                block["mass_kg"] = value
-            elif value != block["friction"][0]:
-                cfg["contact_policy"]["interfaces"][key]["override"] = dict(
-                    source="P1-C reset/" + key, friction=[value, *block["friction"][1:]]
-                )
-        return cfg
 
 
 def subscene(world):

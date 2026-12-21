@@ -59,6 +59,7 @@ Thumbs.db
 *.onnx
 
 # Generated data, training runs and local checkpoints
+/workspace/
 /datasets/
 /runs/
 /weights/

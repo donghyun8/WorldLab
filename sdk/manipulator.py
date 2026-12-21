@@ -145,10 +145,13 @@ class Manipulator:
                 for k,s in zip(FINGERS,(-1,1))]
         return float((tips[0]-tips[1])@d.body("link5").xmat.reshape(3,3)[:,1])
 
+    def camera_pose(self, camera):
+        cam = self.data.camera(camera)
+        return Pose(tuple(cam.xpos),tf.matrix_quat_xyzw(cam.xmat))
+
     def observe(self,camera="preview"):
         d = self.data
-        cam = d.camera(camera)
-        view = Pose(tuple(cam.xpos),tf.matrix_quat_xyzw(cam.xmat))
+        view = self.camera_pose(camera)
         bodies = [Part(n,pose(d.body(n))) for n in LINKS]
         obj = pose(d.body("block"))
         bodies.append(Body("block",obj,obj,tuple(d.joint("block").qvel)))

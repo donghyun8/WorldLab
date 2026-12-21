@@ -254,7 +254,7 @@ func start(settings: Dictionary) -> void:
         return
     if not editing:
         if not mounted:
-            tips.text="WASD   Move      B   Build      C   Camera      Esc   Quit"
+            tips.text="WASD   Move      B   Build      C   Camera      Esc   Quit" if get_parent().studio == null else "WASD   Move      Q/E   Height      B   Build      C   Camera"
         return
     if not settings.notice.is_empty():
         message=settings.notice

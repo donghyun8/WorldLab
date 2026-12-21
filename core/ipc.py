@@ -67,6 +67,8 @@ class Link:
         self.last_tick = -1
         self.last_draw = 0
         self.sensor_setup = None
+        self.studio = False
+        self.send_scene = True
         self.presented = None
         self.last_good = self.attempt = self.engine_pid = self.vram = None
         self.phase = "idle"
@@ -158,6 +160,27 @@ class Link:
                     raise ProtocolError("unexpected extra reply")
                 return json.loads(buf.decode("utf-8"))
 
+    def enter_studio(self, scene, mode, *, notice=""):
+        """Exchange only between committed frames, invalidating the previous display."""
+        if not self.studio or self.phase != "committed_response" or self.presented is None or self.failure:
+            raise ProtocolError("studio switch outside committed frame")
+        self.serial += 1
+        msg = dict(studio_enter=mode, last=self.last_good, serial=str(self.serial), notice=notice)
+        try:
+            if self._exchange(msg) != msg:
+                raise ProtocolError("studio switch acknowledgement mismatch")
+        except Exception:
+            self.sock.close()
+            raise
+        # Keep serial and draw monotonic across worlds. The incoming world may
+        # resume a different tick, so it always sends a complete scene first.
+        self.scene = scene
+        self.revision = scene["scene_revision"]
+        self.last_good = self.presented = self.sensor_setup = None
+        self.last_tick = -1
+        self.send_scene = True
+        self.phase = "idle"
+
     def poll_physics(self, ui):
         """Paused input only. Never advances the committed render transaction."""
         if self.presented is None or "physics" not in self.scene:
@@ -168,6 +191,7 @@ class Link:
             reply = self._exchange(dict(physics_ui=ui,last=self.last_good,poll=key))
             if reply["last"]!=self.last_good or reply["poll"]!=key:
                 raise ProtocolError("stale physical controls")
+            self.phase = "committed_response"
             return reply["controls"]
         except Exception:
             self.sock.close()
@@ -189,7 +213,7 @@ class Link:
                "simulation_tick": str(snapshot.simulation_tick)}
         message = {"tag": tag, "poses": {b.name: b.pose.godot() for b in snapshot.bodies},
                    "preview": snapshot.preview.godot(engine_camera=True)}
-        if self.serial == 1:
+        if self.send_scene:
             message["objects"] = [visual(obj) for obj in self.scene["objects"]]
         limit = MAX_LINE
         if sensor is not None:
@@ -230,6 +254,7 @@ class Link:
                                 engine_pid=self.engine_pid, last_engine_vram=self.vram)
             self.sock.close()  # No late reply can be consumed by a new session.
             raise
+        self.send_scene = False
         self.last_good = tag
         self.phase = "committed_response"
         info = reply.get("sensor", reply.get("play", {}))
@@ -241,7 +266,7 @@ class Link:
 
 
 @contextmanager
-def connect(scene, timeout=3., startup_timeout=20., *, renderer=None, worker=False, gameplay=False, diagnostics=None):
+def connect(scene, timeout=3., startup_timeout=20., *, renderer=None, worker=False, gameplay=False, diagnostics=None, studio=False):
     exe = os.environ.get("GODOT_EXE", str(GODOT))
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
@@ -251,10 +276,18 @@ def connect(scene, timeout=3., startup_timeout=20., *, renderer=None, worker=Fal
         if renderer:
             args[1:1] = ["--rendering-method", renderer]
         if gameplay:
-            args.append("gameplay")
-            args[1:1] = ["--resolution", "1920x1080", "--disable-vsync", "--position", "0,0", "--borderless"]
+            args.append("studio" if studio else "gameplay")
+            window = ["--resolution", "1920x1080", "--position", "0,0", "--borderless"]
+            if studio:
+                # Keep integration-test input separate from the user's active desktop.
+                window = (["--fullscreen"] if os.environ.get("WORLDLAB_INTERACTIVE") == "1"
+                          else ["--resolution", "1920x1080", "--position", "-10000,-10000", "--borderless"])
+            args[1:1] = [*window, "--disable-vsync", "--max-fps", "144"]
         if worker:
             args[1:1] = ["--disable-vsync", "--resolution", "96x64"]
+            if os.environ.get("WORLDLAB_INTERACTIVE") == "1":
+                fps = "144" if os.environ.get("WORLDLAB_BATCH") == "1" else "60"
+                args[1:1] = ["--max-fps", fps, "--borderless", "--position", "-10000,-10000", "--audio-driver", "Dummy"]
             args.append("worker")
         process = subprocess.Popen(args)
         fault = None
@@ -263,6 +296,7 @@ def connect(scene, timeout=3., startup_timeout=20., *, renderer=None, worker=Fal
             with sock:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 link = Link(sock, scene, timeout)
+                link.studio = studio and gameplay
                 try:
                     yield link
                 finally:

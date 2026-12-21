@@ -3,6 +3,7 @@
 import json
 import sys
 from collections import deque
+from functools import cache
 from pathlib import Path
 from time import perf_counter
 
@@ -43,10 +44,16 @@ def weights(base, root, view, init):
     return path, meta["sha256"]
 
 
-class Live:
-    def __init__(self, base, root, view, init, graph=True):
-        path, self.sha = weights(base, root, view, init)
-        archive = torch.load(path, map_location="cpu", weights_only=True)
+@cache
+def warmup_stream(device):
+    # cuBLAS keeps a workspace per stream. Reuse one per device across reloads.
+    return torch.cuda.Stream(device=device)
+
+
+class VisionRuntime:
+    """Shared inference for a validated tensor archive, independent of storage."""
+
+    def __init__(self, archive, view, graph=True):
         self.keys = VIEWS[view]
         self.cameras = tuple(k.rsplit(".", 1)[-1] for k in self.keys)
         self.proc = Inputs(archive["stats"], "cuda", self.keys)
@@ -76,7 +83,7 @@ class Live:
 
     @torch.inference_mode()
     def capture(self):
-        stream = torch.cuda.Stream()
+        stream = warmup_stream(self.q.device)
         stream.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(stream):
             for _ in range(3):
@@ -112,6 +119,13 @@ class Live:
         action = self.te.update(chunks) if self.te is not None else chunks[0, : self.k]
         self.queue.extend(self.proc.decode(action).cpu().numpy().astype(float))
         return self.queue.popleft()
+
+
+class Live(VisionRuntime):
+    def __init__(self, base, root, view, init, graph=True):
+        path, self.sha = weights(base, root, view, init)
+        archive = torch.load(path, map_location="cpu", weights_only=True)
+        super().__init__(archive, view, graph)
 
 
 def verify(base, root):

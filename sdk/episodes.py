@@ -14,8 +14,9 @@ import pyarrow.parquet as pq
 
 from sdk.demonstrate import Expert
 from sdk.episode_io import inventory, read_episode
+from sdk.layout import Patch
 from sdk.pick import PickEnv, Reset
-from sdk.rgb_pair_io import PAIR, CAMERAS, Buffer, storage_bytes
+from sdk.rgb_pair_io import CAMERAS, PAIR, Buffer, storage_bytes
 from sdk.robot_episode import boundary, camera_request
 from sensors.camera import digest
 from sensors.episode import recover
@@ -62,7 +63,9 @@ def transition(env, i, label, action, phase, result):
 def audit(path, staged=False):
     meta, observations, steps = read_episode(path, staged=staged)
     with PickEnv(
-        profile=Reset(**meta["profile"]),
+        profile=(Patch if "half_width_m" in meta["profile"] else Reset)(
+            **meta["profile"]
+        ),
         partial=meta["partial"],
         chunk=meta["chunk"],
         horizon=meta["horizon"],
@@ -77,8 +80,8 @@ def audit(path, staged=False):
         if "goal_m" in meta and meta["goal_m"] != env.task.goal.tolist():
             raise ValueError("goal mismatch")
         if meta["camera"] == PAIR:
-            from sdk.paired_camera import visual_scene, pair_request
             from core import transforms as tf
+            from sdk.paired_camera import pair_request, visual_scene
 
             scene = visual_scene(env)
             req = pair_request(scene, meta["episode_id"])
@@ -162,6 +165,7 @@ def record(
     operator=None,
     instruction=INSTRUCTION,
     teleop_ram_mib=0,
+    progress=None,
 ):
     """One run. Operator is a context manager returning a tick-sampled callable."""
     from contextlib import nullcontext
@@ -219,6 +223,8 @@ def record(
             with agent as decide, paired_camera(env) if pair else nullcontext() as read:
                 while True:
                     i = len(steps)
+                    if progress:
+                        progress(i)
                     frames.append(
                         dict(sample(env, obs), observation_available_ns=available)
                     )

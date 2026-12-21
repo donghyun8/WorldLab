@@ -15,12 +15,20 @@ GOAL = "placement_ring"
 
 def visual_scene(env):
     """The visible annulus has no collision geom and never changes the MuJoCo scene."""
-    cfg = env.r.cfg
-    center = env.task.goal.copy()
+    return ring_scene(env.r, env.task.goal)
+
+
+def ring_radii(robot):
+    inner = np.linalg.norm(robot.obj["size_m"][:2]) / 2 + 0.0015
+    return inner, inner + 0.010
+
+
+def ring_scene(robot, goal):
+    cfg = robot.cfg
+    center = goal.copy()
     # 0.25 mm above table to avoid coplanar z-fighting. Inner edge clears block diagonal.
-    center[2] += 0.00025 - env.r.obj["size_m"][2] / 2
-    inner = np.linalg.norm(env.r.obj["size_m"][:2]) / 2 + 0.0015
-    outer = inner + 0.010
+    center[2] += 0.00025 - robot.obj["size_m"][2] / 2
+    inner, outer = ring_radii(robot)
     n = 48
     points = [
         [r * cos(2 * pi * i / n), r * sin(2 * pi * i / n), 0.0]
@@ -31,18 +39,18 @@ def visual_scene(env):
     for i in range(0, 2 * n, 2):
         j = (i + 2) % (2 * n)
         faces.extend([[i, i + 1, j + 1], [i, j + 1, j]])
-    obj = dict(
-        id=GOAL,
-        instance_id=max(o["instance_id"] for o in cfg["objects"]) + 1,
-        position_m=center.tolist(),
-        quat_xyzw=[0, 0, 0, 1],
-        shape="mesh",
-        role="Visual Only",
-        vertices_m=points,
-        triangles=faces,
-        material=[],
-        color="54ff90",
-    )
+    obj = {
+        "id": GOAL,
+        "instance_id": max(o["instance_id"] for o in cfg["objects"]) + 1,
+        "position_m": center.tolist(),
+        "quat_xyzw": [0, 0, 0, 1],
+        "shape": "mesh",
+        "role": "Visual Only",
+        "vertices_m": points,
+        "triangles": faces,
+        "material": [],
+        "color": "54ff90",
+    }
     if any(o["id"] == GOAL for o in cfg["objects"]):
         raise ValueError("duplicate placement ring")
     return dict(cfg, objects=[*cfg["objects"], obj])
@@ -66,7 +74,7 @@ def pair_request(scene, uid, audit=False):
 
 
 @contextmanager
-def paired_camera(env, *, audit=False):
+def paired_camera(env, *, audit=False, wrist_only=False):
     scene = visual_scene(env)
     uid = env.uid
     cfg = pair_request(scene, uid, audit)
@@ -75,7 +83,10 @@ def paired_camera(env, *, audit=False):
         def read():
             if uid != env.uid:
                 raise ProtocolError("new episode needs new calibrated scene")
+            if wrist_only:
+                return {"wrist": capture(link, env.r.observe("wrist"), cfg)}
             wrist, fixed = (env.r.observe(k) for k in CAMERAS)
             return capture(link, wrist, cfg, second=fixed)
 
+        read.engine_pid = lambda: link.engine_pid
         yield read

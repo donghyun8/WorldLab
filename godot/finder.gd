@@ -72,6 +72,8 @@ func setup(settings: Dictionary) -> void:
 
 func _input(e: InputEvent) -> void:
     if not automatic:
+        if get_parent().studio != null and get_parent().studio.intercept(e, self):
+            return
         handle(e)
 
 func handle(e: InputEvent) -> void:

@@ -14,8 +14,8 @@ from spike_c import frame,settings
 
 
 class Panel:
-    def __init__(self):
-        self.r = Manipulator()
+    def __init__(self, robot=None):
+        self.r = robot if robot is not None else Manipulator()
         self.uid = uuid4().hex
         self.camera = "preview"
         self.selected = True

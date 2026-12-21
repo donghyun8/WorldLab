@@ -22,9 +22,11 @@ var models := {}
 var physical_scene := false
 var finder = null
 var priming := {}
+var inset_settings := {}
 var robot := {}
 var cached := PackedByteArray()
 var telemetry: Label
+var studio = null
 
 
 func _ready() -> void:
@@ -44,15 +46,22 @@ func _ready() -> void:
     RenderingServer.frame_post_draw.connect(_after_draw)
     var args := OS.get_cmdline_user_args()
     worker = args.size() == 2 and args[1] == "worker"
-    if args.size() == 2 and args[1] == "gameplay":
+    if args.size() == 2 and args[1] in ["gameplay", "studio"]:
         var win := get_window()
         win.title = "WorldLab   |   Studio 01"
         win.content_scale_size = Vector2i(1920,1080)
         win.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
         win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
     if worker:
+        if OS.get_environment("WORLDLAB_INTERACTIVE") == "1":
+            DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
         preview.current = false
         get_viewport().disable_3d = true
+    if studio != null:
+        return # A new world inherits the established studio connection.
+    if args.size() == 2 and args[1] == "studio":
+        studio = load("res://studio.gd").new()
+        get_tree().root.add_child.call_deferred(studio)
     if args.is_empty() or peer.connect_to_host("127.0.0.1", int(args[0])) != OK:
         get_tree().quit(1)
 
@@ -88,11 +97,29 @@ func _process(_delta: float) -> void:
         return
     var msg = JSON.parse_string(incoming.slice(0, end).get_string_from_utf8())
     incoming = incoming.slice(end + 1)
+    if msg is Dictionary and msg.has("studio_enter"):
+        if studio == null or finder == null or finder.shown.get("tag") != msg.last or int(msg.serial) <= last_request:
+            get_tree().quit(1)
+            return
+        # No sensor, input handler or partial readback survives a world switch.
+        var next = load("res://main.tscn").instantiate()
+        next.studio = studio
+        next.peer = peer
+        next.last_request = int(msg.serial)
+        next.outgoing = (JSON.stringify(msg,"",false,true)+"\n").to_utf8_buffer()
+        studio.enter(msg.studio_enter, msg.notice)
+        get_tree().root.add_child(next)
+        get_tree().current_scene = next
+        set_process(false)
+        queue_free()
+        return
     if msg is Dictionary and msg.has("physics_ui"):
         if finder == null or not finder.has_method("poll_physics") or finder.shown.get("tag") != msg.last:
             get_tree().quit(1)
             return
         var ack := {"last":msg.last,"poll":msg.poll,"controls":finder.poll_physics(msg.physics_ui)}
+        if studio != null:
+            studio.annotate(ack.controls, finder)
         outgoing = (JSON.stringify(ack,"",false,true)+"\n").to_utf8_buffer()
         return
     if not msg is Dictionary or not _apply(msg):
@@ -282,6 +309,8 @@ func _apply(msg: Dictionary) -> bool:
                     finder = preload("res://finder.gd").new()
                 add_child(finder)
                 finder.setup(msg.sensor.play)
+                if studio != null:
+                    studio.attach(finder)
                 priming = msg.sensor
                 if msg.sensor.play.quality == "high":
                     get_viewport().msaa_3d = Viewport.MSAA_4X
@@ -290,6 +319,8 @@ func _apply(msg: Dictionary) -> bool:
                         preview.environment.ssao_radius = 0.76
                         preview.environment.ssao_intensity = 3.6
         if finder != null:
+            if studio != null and msg.sensor.play.has("omx"):
+                inset_settings = msg.sensor
             finder.start(msg.sensor.play)
         if finder == null or finder.mounted or not priming.is_empty():
             sensor.request(msg.sensor, preview.global_transform)
@@ -416,6 +447,8 @@ func _present() -> void:
         "mode":finder.textures.find(finder.screen.texture),"generation":sensor.generation,
         "pose":_read_pose(preview),"us":stamp-request_start,"time":stamp}
     var info: Dictionary = finder.controls()
+    if studio != null:
+        studio.annotate(info, finder)
     var current := {}
     for key in moving:
         current[key] = _read_pose(moving[key])
