@@ -19,7 +19,12 @@ def visual_scene(env):
 
 
 def ring_radii(robot):
-    inner = np.linalg.norm(robot.obj["size_m"][:2]) / 2 + 0.0015
+    if "world" in robot.cfg:
+        # The placement point is the asset origin, which need not be the centre.
+        radius = np.linalg.norm(np.array(robot.obj["vertices_m"])[:, :2], axis=1).max()
+    else:
+        radius = np.linalg.norm(robot.obj["size_m"][:2]) / 2
+    inner = radius + 0.0015
     return inner, inner + 0.010
 
 
@@ -27,7 +32,7 @@ def ring_scene(robot, goal):
     cfg = robot.cfg
     center = goal.copy()
     # 0.25 mm above table to avoid coplanar z-fighting. Inner edge clears block diagonal.
-    center[2] += 0.00025 - robot.obj["size_m"][2] / 2
+    center[2] += 0.00025 - robot.grasp.rest_z
     inner, outer = ring_radii(robot)
     n = 48
     points = [

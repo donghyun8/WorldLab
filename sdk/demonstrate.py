@@ -13,6 +13,8 @@ class Expert:
         self.plan = list(trajectory(r))
         if len(self.plan) % 5 or not 0 <= perturb_m <= r.obj["size_m"][0] / 2:
             raise ValueError("unsupported plan duration or approach disturbance")
+        if perturb_m and "world" in r.cfg:
+            raise ValueError("disturbances are defined for the P1-C block only")
         self.steps = len(self.plan) // 5
         self.offset = np.random.default_rng([env.seed_used, 1]).choice([-1, 1]) * perturb_m
         self.recovery = False
@@ -36,7 +38,7 @@ class Expert:
         elif self.recovery and phase == "align":
             # Use actual TCP and block coordinates to close half the remaining lateral gap.
             current = r.data.body("end_effector_link").xpos.copy()
-            goal = r.data.body("block").xpos
+            goal = r.data.body(r.payload).xpos
             last = self.plan[start + 5][0] != "align"
             current[:2] += (1.0 if last else 0.5) * (goal[:2] - current[:2])
             current[2] = target(r.p, False, 0.02)[2]

@@ -223,15 +223,20 @@ func mm(value) -> String:
 func inspect_domain(diff: Dictionary) -> void:
     last_diff = diff
     var state: String = diff.status
-    status_line.text = {"unknown":"Unknown (학습 영역 정보 없음)", "inside":"학습 조건 범위 안", "partial":"일부 조건 미기록", "outside":"학습 조건 범위 밖"}[state]
-    status_line.modulate = AREA if state=="inside" else (BLOCK if state=="outside" else app.PAPER)
+    status_line.text = {"unknown":"Unknown (학습 영역 정보 없음)", "inside":"학습 조건 범위 안", "partial":"일부 조건 미기록", "outside":"학습 조건 범위 밖", "unsupported":"비교할 수 없는 조건"}[state]
+    status_line.modulate = AREA if state=="inside" else (BLOCK if state=="outside" or diff.get("asset")!=null else app.PAPER)
     offsets.text = "블록  %s    목표  %s" % [mm(diff.block_m),mm(diff.goal_m)]
+    if diff.get("asset")!=null:
+        status_line.text = "Asset Changed"
+        offsets.text = "학습 %s → 현재 %s" % [diff.asset.trained,diff.asset.now]
     nearest.text = "최근접 시연  " + ("Unknown" if diff.nearest_demo_dist==null else mm(diff.nearest_demo_dist)+"   ·   #"+str(int(diff.demo_seed)))
-    var labels := {"block":"블록 위치","goal":"목표 위치","pair_friction":"접촉 마찰","mass_kg":"질량","contact_policy":"접촉 규칙","color":"색상","lighting":"조명","coupling":"결합 조건"}
+    var labels := {"block":"블록 위치","goal":"목표 위치","pair_friction":"접촉 마찰","mass_kg":"질량","contact_policy":"접촉 규칙","color":"색상","lighting":"조명","coupling":"결합 조건","asset":"물체 종류","other_objects":"다른 물체","orientation":"물체 방향"}
     var names := PackedStringArray()
     for field in diff.differences:
         names.append(labels[field])
     conditions.text = "비교할 학습 영역이 없어요."
+    if diff.region == null and not names.is_empty():
+        conditions.text += "\n학습 때와 다름   " + ", ".join(names)
     if diff.region != null:
         conditions.text = "영역  " + str(diff.region).left(13) + "   ·   거리  " + mm(diff.distance_m)
         if not names.is_empty():

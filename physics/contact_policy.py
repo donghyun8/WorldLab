@@ -62,3 +62,28 @@ def resolve(table, surface, role):
         "values": list(values),
         **details,
     }
+
+
+def between(table, a, b):
+    """Object/object row. Same precedence and checks as resolve, never a fallback."""
+    key = "/".join(sorted((a, b)))
+    records = table["between"].get(key)
+    if table.get("order") != ORDER or not records or set(records) - set(RULES):
+        raise ValueError(f"missing or invalid contact rule: {key}")
+    rule = next(r for r in RULES if r in records)
+    item = records[rule]
+    values = item["values"]
+    if (
+        not isinstance(item.get("source"), str)
+        or not item["source"].strip()
+        or len(values) != 5
+        or any(type(v) not in (int, float) or not isfinite(v) or v <= 0 for v in values)
+    ):
+        raise ValueError(f"invalid contact row: {key}")
+    return {
+        "policy": table["id"],
+        "interface": key,
+        "rule": rule,
+        "source": item["source"],
+        "values": list(values),
+    }

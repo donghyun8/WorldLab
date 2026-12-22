@@ -29,7 +29,7 @@ class Panel:
         r = self.r
         s = r.observe(self.camera)
         hits = r.contact_state()
-        loads = [sum(c["normal_N"] for c in hits if f in (c["a"],c["b"]) and "block" in (c["a"],c["b"]))
+        loads = [sum(c["normal_N"] for c in hits if f in (c["a"],c["b"]) and r.payload in (c["a"],c["b"]))
                  for f in FINGERS]
         title = f"J{self.joint+1}  /  {self.phase.upper()}" if self.selected else "Select with TAB"
         detail = "\n".join([title,"q°     "+"   ".join(f"{x:.1f}" for x in np.degrees(s.joints[:5])),
@@ -59,7 +59,7 @@ class Panel:
             self.paused = cmd=="reset"
             self.plan = None if self.paused else iter(trajectory(r))
             self.phase = "manual" if self.paused else "ready"
-            self.notice = "Initial scene" if self.paused else "Contact only    /    25 g    /    100 Hz control"
+            self.notice = "Initial scene" if self.paused else f"Contact only    /    {1000*r.obj['mass_kg']:g} g    /    100 Hz control"
         elif self.selected and not self.plan:
             if cmd=="joint":
                 self.joint = (self.joint+1)%5

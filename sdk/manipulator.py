@@ -37,13 +37,23 @@ def pose(body):
 
 
 class Manipulator:
-    def __init__(self,cfg=None):
+    def __init__(self,cfg=None,*,compiled=None):
+        if compiled is not None:
+            if cfg is not None or not compiled.cfg["contact_policy"]["roles"]["Prop"]:
+                raise ValueError("expected one compiled scene with a task target")
+            cfg = compiled.cfg
         self.cfg = deepcopy(cfg) if cfg else scene()
         self.p = self.cfg["omx"]
-        pairs = []
-        self.model = m = mj.MjModel.from_xml_string(assemble(self.cfg, pairs))
-        if pairs:
-            self.cfg["contact_pairs"] = pairs
+        # Registered grasps rotate the wrist to the object. The P1-B block keeps roll zero.
+        self.aligned = ("rigid_payload" in self.cfg
+                        or self.cfg.get("world",{}).get("aligned",False))
+        if compiled is not None:
+            self.model = m = compiled.model
+        else:
+            pairs = []
+            self.model = m = mj.MjModel.from_xml_string(assemble(self.cfg, pairs))
+            if pairs:
+                self.cfg["contact_pairs"] = pairs
         self.data = mj.MjData(m)
         self.dt_ns = self.cfg["timestep_ns"]
         self.control = self.p["control_ns"]//self.dt_ns
@@ -57,14 +67,47 @@ class Manipulator:
         self.obj = next(o for o in self.cfg["objects"] if o["id"]==self.payload)
         self.grasp = Grasp.from_object(self.obj)
         self.payload_id = m.body(self.payload).id
+        # Other free objects of a registered scene, in declaration order.
+        self.others = [n for n in self.cfg.get("world",{}).get("assets",()) if n!=self.payload]
         self.geom_entities = {m.geom(i).name:(m.body(m.geom_bodyid[i]).name if m.geom_bodyid[i]
                               else m.geom(i).name) for i in range(m.ngeom)}
         joints = [m.body(n).jntadr[0] for n in LINKS[1:]]
         self.qadr = m.jnt_qposadr[joints]
         self.dadr = m.jnt_dofadr[joints]
         self.limits = m.jnt_range[joints]
+        self.object_yaw,self.wrist = self.wrist_plan()
         self.revision = self.cfg["scene_revision"]-1
         self.reset()
+        if "object_yaw_rad" in self.p:
+            for _ in trajectory(self):
+                pass  # the registered approach must be reachable along the whole path
+
+    def wrist_plan(self):
+        """Object yaw at pick and goal, gripper yaw at home, pick and goal."""
+        p = self.p
+        if "object_yaw_rad" not in p:
+            a,b = -p["yaw_rad"],p.get("goal_yaw_rad",p["yaw_rad"])
+            return (a,b),(a,a,b)
+        a,b = p["object_yaw_rad"]
+        if not self.aligned:
+            return (a,b),(0.,a,b)
+        # Both jaws move, so half a turn is the same grasp. Stay within a quarter turn at
+        # the pick, then take the shortest carry.
+        # Roll is measured from the arm azimuth. The lateral tool offset only shifts it slightly.
+        azimuth = -p["yaw_rad"],p["goal_yaw_rad"]
+        lo,hi = self.limits[4]
+        plans = []
+        for half in (0,1,-1):
+            for turn in (0,1,-1):
+                closing = [atan2(np.sin(a),np.cos(a))+half*pi,
+                           atan2(np.sin(b),np.cos(b))+half*pi+2*turn*pi]
+                roll = [z-c for z,c in zip(azimuth,closing,strict=True)]
+                if lo<min(roll) and max(roll)<hi:
+                    cost = round(max(abs(roll[1]),abs(roll[1]-roll[0])),6)
+                    plans.append((abs(roll[0])>pi/2+.01,cost,len(plans),closing))
+        if not plans:
+            raise ValueError("wrist cannot reach the object yaw")
+        return (a,b),(0.,*min(plans)[-1])
 
     def ik(self,xyz,*,closing_yaw=None):
         # Downward approach, fixed roll. Solve the elbow-up branch in the yaw plane.
@@ -98,6 +141,11 @@ class Manipulator:
         q = np.array([yaw,q2,q3,pi/2-q2-q3,0.])
         if closing_yaw is not None:
             q[4] = atan2(np.sin(yaw-closing_yaw),np.cos(yaw-closing_yaw))
+            if "object_yaw_rad" in self.p:
+                # Keep the planned turn. Wrapping would jump inside one motion.
+                turns = round((yaw-closing_yaw-q[4])/(2*pi))
+                if turns:
+                    q[4] += 2*pi*turns
         self.validate(q,5)
         return q
 
@@ -126,7 +174,7 @@ class Manipulator:
         self.stopped = False
         m,d = self.model,self.data
         mj.mj_resetData(m,d)
-        yaw = -self.p["yaw_rad"] if "rigid_payload" in self.cfg else None
+        yaw = self.wrist[0] if self.aligned else None
         q = self.ik(home(self.p,self.grasp),closing_yaw=yaw)
         self.desired = np.r_[q,self.p["open_rad"]]
         d.qpos[self.qadr] = np.r_[self.desired,-self.desired[-1]]
@@ -160,7 +208,7 @@ class Manipulator:
             raise ArithmeticError("MuJoCo clock or dynamics warning")
 
     def opening(self):
-        if "rigid_payload" in self.cfg:
+        if self.aligned:
             return pad_gap(self.model,self.data)
         # Distance along the hand Y axis at the two inner STL tip landmarks.
         d = self.data
@@ -176,7 +224,10 @@ class Manipulator:
         d = self.data
         view = self.camera_pose(camera)
         bodies = [Part(n,pose(d.body(n))) for n in LINKS]
-        obj = pose(d.body(self.payload))
+        for n in self.others:
+            b = pose(d.body(n))
+            bodies.append(Body(n,b,b,tuple(d.joint(n).qvel)))
+        obj = pose(d.body(self.payload))  # always last
         bodies.append(Body(self.payload,obj,obj,tuple(d.joint(self.payload).qvel)))
         return RobotSnapshot(self.revision,self.tick,self.tick*self.dt_ns,tuple(bodies),view,
             camera_id=camera,joints=tuple(d.qpos[self.qadr]),rates=tuple(d.qvel[self.dadr]),
@@ -193,14 +244,17 @@ class Manipulator:
         return rows
 
 
+# The first wrist turn ends halfway down, before the fingers reach the object.
+TURN_S = .675
+
+
 def trajectory(robot):
     """Open-loop position references at fixed control boundaries. No object state feedback."""
     p = robot.p
     dt = robot.control*robot.dt_ns/1e9
     frame = robot.grasp
     high,low = p["lift_m"]+frame.rest_z,frame.rest_z
-    yaw = -p["yaw_rad"]
-    goal_yaw = p.get("goal_yaw_rad",p["yaw_rad"])
+    yaw,goal_yaw = robot.object_yaw
     opened = p["open_rad"]
     closed = closing_command(robot,p["squeeze_rad"]) if "squeeze_rad" in p else 0.
     a,b = frame.tcp(target(p,False,low),yaw),frame.tcp(target(p,True,low),goal_yaw)
@@ -215,16 +269,25 @@ def trajectory(robot):
             ("lower",.8,b,closed),("release",.5,b,opened),("retreat",.7,end,opened),
             ("rest",.5,end,opened)]
     prev,g = (home(p,frame) if "home_radius_m" in p else start),opened
+    turn,aim = robot.wrist[:2]
+    ticks = 0
     for phase,duration,to,grip in path:
         rate = p["speed"] if phase in ("lift","transport") else 1
         n = max(1,round(duration/dt/rate))
+        if phase=="transport":
+            aim = robot.wrist[2]
         for i in range(1,n+1):
             t = i/n
             f = t**3*(10+t*(-15+6*t))
             angle = None
-            if "rigid_payload" in robot.cfg:
-                angle = yaw+f*(goal_yaw-yaw) if phase=="transport" else yaw
+            if robot.aligned:
+                k = f
+                if phase in ("ready","approach"):
+                    u = min(1.,(ticks+i)*dt/TURN_S)
+                    k = u**3*(10+u*(-15+6*u))
+                angle = turn+k*(aim-turn) if aim!=turn else turn
             yield phase,robot.ik(prev+f*(to-prev),closing_yaw=angle),g+f*(grip-g)
-        if phase=="transport":
-            yaw = goal_yaw
+        ticks += n
         prev,g = to,grip
+        if phase!="ready":
+            turn = aim

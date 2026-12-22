@@ -13,15 +13,18 @@ from core.ipc import ROOT
 from core.transforms import godot_to_world, world_to_godot
 from experiments.d2 import INIT, MODES
 from experiments.state_bc import RUNS
-from physics.omx import FINGERS, target
+from physics.omx import target
+from physics.scene_compile import compile_scene
+from physics.scene_spec import canonical
 from robot_mode import Panel
-from sdk.domain_diff import Domain
+from sdk.domain_diff import Domain, describe
 from sdk.layout import Reset, place_block
-from sdk.manipulator import Manipulator, trajectory
+from sdk.manipulator import Manipulator
 from sdk.paired_camera import paired_camera, ring_radii, ring_scene
 from sdk.policy_package import Package, Registry
 from sdk.reinforcement import DUAL, patch_for, protocol, stored_scores
 from sdk.robot_episode import camera_request
+from sdk.scene_task import validate_path
 
 OUT = ROOT / "outputs"
 BASE, E2 = OUT / "P1E", OUT / "P1E2"
@@ -199,57 +202,9 @@ def workspace(r):
     return inner, feasible[-1] / 1000
 
 
-def validate_path(r):
-    """Run the actual scripted sequence on an isolated state. No edits to the live episode."""
-    from copy import copy
-
-    import mujoco as mj
-
-    sim = copy(r)
-    sim.data = mj.MjData(r.model)
-    sim.reset()
-    entities = [
-        sim.geom_entities[sim.model.geom(i).name] for i in range(sim.model.ngeom)
-    ]
-    table = sim.cfg["contact_policy"]["roles"]["WorkSurface"]
-
-    def collision_check(robot):
-        for c in robot.data.contact:
-            if c.dist > 0:
-                continue
-            pair = {entities[c.geom1], entities[c.geom2]}
-            if pair == {"block", table}:
-                continue
-            if (
-                "block" in pair
-                and pair.intersection(FINGERS)
-                and phase not in ("ready", "approach", "align")
-            ):
-                continue
-            raise ValueError(f"collision during {phase}: {sorted(pair)}")
-
-    for phase, q, grip in trajectory(sim):
-        sim.command(q, grip)
-        sim.advance(collision_check)
-    return sim.tick
-
-
 def actual_conditions(robot):
-    m = robot.model
-    pairs = {}
-    for a, b, friction in zip(m.pair_geom1, m.pair_geom2, m.pair_friction, strict=True):
-        names = [m.geom(a).name, m.geom(b).name]
-        if "block" in names:
-            names.remove("block")
-            if names[0] in pairs:
-                raise ValueError("ambiguous block pair")
-            pairs[names[0]] = friction.tolist()
-    return {
-        "mass_kg": float(m.body("block").mass[0]),
-        "color": robot.obj["color"].lower(),
-        "contact_policy": robot.cfg["contact_policy"]["id"],
-        "pair_friction": pairs,
-    }
+    # Any registered payload. Incomparable conditions become a status, not an exception.
+    return describe(robot)
 
 
 def placement(r, bounds):
@@ -258,7 +213,8 @@ def placement(r, bounds):
     low, high = bounds
     block = np.array(r.obj["position_m"])
     goal = target(p, True, 0.00025)
-    clearance = np.linalg.norm(r.obj["size_m"][:2]) / 2 + ring_radii(r)[1]
+    inner, outer = ring_radii(r)
+    clearance = inner - 0.0015 + outer
     if np.linalg.norm((goal - block)[:2]) < clearance:
         raise ValueError("block overlaps goal")
     for x, y in [(pos - o)[:2] for pos in (block, goal)]:
@@ -292,6 +248,17 @@ class Layout:
     def sample(self, _rng):
         return deepcopy(self.cfg)
 
+    def robot(self):
+        return Manipulator(self.cfg)
+
+    def env(self, gt):
+        from sdk.pick import PickEnv
+
+        return PickEnv(profile=self, privileged=gt)
+
+    def next(self):
+        return Layout.draw(5300 + (self.seed - 5300 + 1) % 50)
+
     def move(self, kind, pos):
         xyz = np.asarray(pos, dtype=float)
         if (
@@ -309,6 +276,39 @@ class Layout:
         else:
             p.update(goal_radius_m=hypot(x, y), goal_yaw_rad=atan2(y, x))
         return Layout(cfg, self.seed, True)
+
+
+class SceneLayout:
+    """One saved worldlab.scene/1 file on the robot desk. Same compiler as PickEnv(scene=...)."""
+
+    def __init__(self, spec, edited=False):
+        self.spec, self.seed, self.edited = canonical(spec), 0, edited
+        if self.spec["task"] is None:
+            raise ValueError("choose a task target first")
+        self.cfg = compile_scene(self.spec).cfg
+
+    def robot(self):
+        return Manipulator(compiled=compile_scene(self.spec))
+
+    def env(self, gt):
+        from sdk.pick import PickEnv
+
+        return PickEnv(scene=self.spec, privileged=gt)
+
+    def next(self):
+        return self  # a saved layout has no random successor
+
+    def move(self, kind, pos):
+        """Slide the target or its goal on the bench. Height and orientation stay."""
+        xyz = np.asarray(pos, dtype=float)
+        if kind not in ("block", "goal") or xyz.shape != (3,) or not np.isfinite(xyz).all():
+            raise ValueError("invalid edit")
+        spec = deepcopy(self.spec)
+        task = spec["task"]
+        row = next(r for r in spec["instances"] if r["id"] == task["target"])
+        pose = row["root_pose"] if kind == "block" else task["goal_pose"]
+        pose["position_m"][:2] = godot_to_world(xyz)[:2].tolist()
+        return SceneLayout(spec, True)
 
 
 def package_options():
@@ -357,28 +357,27 @@ class RobotLab(Panel):
         self.env = self.read = self.policy = None
         self.worker = ExitStack()
         if model:
-            from sdk.pick import PickEnv
-
-            self.env = PickEnv(profile=self.layout, privileged=model.gt)
+            self.env = self.layout.env(model.gt)
             self.obs, _ = self.env.reset(seed=self.layout.seed)
             self.env.task.keep_contacts = False
             robot = self.env.r
         else:
-            robot = Manipulator(self.layout.cfg)
+            robot = self.layout.robot()
         super().__init__(robot)
         self.camera = previous.camera if previous else "wrist"  # sensor inset
         self.main_camera = previous.main_camera if previous else "preview"
         if previous:
             robot.revision = previous.r.revision + 1
             robot.cfg["scene_revision"] = robot.revision
-        self.bounds = previous.bounds if previous else workspace(robot)
+        same = previous and previous.r.obj["size_m"] == robot.obj["size_m"]
+        self.bounds = previous.bounds if same else workspace(robot)
         if previous and self.layout is previous.layout:
             self.area = previous.area
         elif checked is not None:
             self.area = checked
         else:
             self.area = placement(robot, self.bounds)
-        goal = target(robot.p, True, robot.obj["size_m"][2] / 2)
+        goal = target(robot.p, True, robot.grasp.rest_z)
         self.scene = ring_scene(robot, goal)
         self.domain = Domain()
         self.conditions = actual_conditions(robot)
@@ -452,6 +451,7 @@ class RobotLab(Panel):
         p = self.layout.cfg["omx"]
         return bool(
             self.model
+            and isinstance(self.layout, Layout)  # the first loop samples P1-E layouts only
             and self.model.key == DUAL
             and self.result not in ("", "error", "placed")
             and 0.09 < p["radius_m"] < 0.23
@@ -573,7 +573,7 @@ class RobotLab(Panel):
     def rebuild(self, cmd):
         model, layout = self.model, self.layout
         if cmd == "shuffle" or (model and cmd == "pick"):
-            layout = Layout.draw(5300 + (layout.seed - 5300 + 1) % 50)
+            layout = layout.next()
         elif isinstance(cmd, list) and len(cmd) == 2 and cmd[0] == "model":
             choices = {m.key: m for m, _, _ in self.options}
             if cmd[1] and cmd[1] not in choices:

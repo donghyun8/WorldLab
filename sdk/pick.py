@@ -1,6 +1,7 @@
 """Synchronous P1-C pick and place. No policy, renderer or training dependency at import."""
 
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 from typing import ClassVar
 from uuid import uuid4
@@ -8,9 +9,14 @@ from uuid import uuid4
 import gymnasium as gym
 import numpy as np
 
-from physics.omx import FINGERS, LINKS, scene, target
+from core import transforms as tf
+from physics.omx import FINGERS, LINKS, target
+from physics.omx import scene as legacy_scene
+from physics.scene_compile import compile_scene
+from physics.scene_spec import canonical
 from sdk.layout import Reset
 from sdk.manipulator import Manipulator
+from sdk.scene_task import check_task
 
 
 def subscene(world):
@@ -65,6 +71,12 @@ class Evaluator:
         self.early_contact = False
         self.trace = sha256()
 
+    def before_closing(self, r):
+        return r.tick <= 1300  # frozen P1-C rule, the end of the scripted align phase
+
+    def speed(self, r):
+        return np.linalg.norm(r.data.joint(r.payload).qvel[:3])
+
     def tick(self, r):
         obj = r.data.body(r.payload)
         pos = obj.xpos
@@ -96,7 +108,8 @@ class Evaluator:
                 axes = c.frame.reshape(3, 3)
                 if (axes.T @ self.wrench[:3]) @ axes[0] > 0:
                     touched.update((self.entities[a], self.entities[b]))
-        if r.tick <= 1300 and touched.intersection(LINKS):
+        self.touched = touched
+        if self.before_closing(r) and touched.intersection(LINKS):
             self.early_contact = True
         if touched.issuperset(FINGERS):
             self.grasped = True
@@ -133,7 +146,7 @@ class Evaluator:
             and r.opening() > r.grasp.width
             and abs(dz) <= 0.002
             and err <= 0.015
-            and np.linalg.norm(r.data.joint(r.payload).qvel[:3]) <= 0.005
+            and self.speed(r) <= 0.005
         ):
             self.rest += 1
         else:
@@ -142,14 +155,62 @@ class Evaluator:
             self.reason = "fell"
 
 
+class SceneEvaluator(Evaluator):
+    """Registered scenes. Same success rule, plus contacts that a cluttered bench can cause."""
+
+    def __init__(self, r):
+        super().__init__(r)
+        self.closing = self.foreign_contact = False
+        self.start = {n: r.data.body(n).xpos.copy() for n in r.others}
+        self.shift = 0.0
+
+    def before_closing(self, r):
+        # The first command that leaves the open position by a tenth. No fixed schedule.
+        self.closing |= bool(r.desired[5] < 0.9 * r.p["open_rad"])
+        return not self.closing
+
+    def speed(self, r):
+        obj, v = r.data.body(r.payload), r.data.joint(r.payload).qvel
+        spin = obj.xmat.reshape(3, 3) @ v[3:6]
+        com = v[:3] + np.cross(spin, obj.xipos - obj.xpos)
+        return max(np.linalg.norm(v[:3]), np.linalg.norm(com))
+
+    def tick(self, r):
+        super().tick(r)
+        if self.touched - {r.payload, r.support, *LINKS}:
+            self.foreign_contact = True
+        for name, start in self.start.items():
+            self.shift = max(self.shift, float(np.linalg.norm(r.data.body(name).xpos - start)))
+
+    def report(self):
+        return dict(
+            early_contact=self.early_contact,
+            foreign_contact=self.foreign_contact,
+            neighbor_shift_m=self.shift,
+        )
+
+
 class PickEnv(gym.Env):
-    """20 Hz joint targets or explicit [5,6] controller chunks. Camera optional."""
+    """20 Hz joint targets or explicit [5,6] controller chunks. Camera optional.
+
+    Pass either a sampling profile or one saved worldlab.scene/1 layout. A scene is
+    compiled again at every reset and always starts from the same state.
+    """
 
     metadata: ClassVar[dict] = {"render_modes": []}
 
     def __init__(
-        self, *, profile=Reset(), partial=False, chunk=False, horizon=160, privileged=False, camera=None
+        self, *, profile=Reset(), partial=False, chunk=False, horizon=160, privileged=False, camera=None,
+        scene=None,
     ):
+        if scene is not None:
+            if profile != Reset() or partial:
+                raise ValueError("a saved scene replaces profile and partial")
+            scene = canonical(scene)
+            if scene["task"] is None:
+                raise ValueError("choose a task target first")
+            check_task(scene)
+        self.scene = scene
         self.profile, self.partial, self.chunk = profile, partial, chunk
         if type(horizon) is not int or horizon < 1:
             raise ValueError("invalid horizon")
@@ -157,13 +218,18 @@ class PickEnv(gym.Env):
         self.worker = None
         self.resets = 0
         self.done = True
-        lo, hi = np.deg2rad(scene()["omx"]["limits_deg"][:6]).T
+        lo, hi = np.deg2rad(legacy_scene()["omx"]["limits_deg"][:6]).T
         if chunk:
             lo, hi = np.tile(lo, (5, 1)), np.tile(hi, (5, 1))
         self.action_space = gym.spaces.Box(lo, hi, dtype=np.float64)
         spaces = {"state": gym.spaces.Box(-np.inf, np.inf, (20,), dtype=np.float64)}
         if privileged:
             spaces["privileged"] = gym.spaces.Box(-np.inf, np.inf, (10,), dtype=np.float64)
+            if scene:
+                for key, shape in (
+                    ("com", (3,)), ("grasp_frame", (7,)), ("objects", (len(scene["instances"]), 7))
+                ):
+                    spaces[key] = gym.spaces.Box(-np.inf, np.inf, shape, dtype=np.float64)
         if camera:
             from spike_c import SIZE
 
@@ -177,16 +243,21 @@ class PickEnv(gym.Env):
         if options:
             raise ValueError("use Reset for physics ranges")
         self.seed_used = int(self.np_random.integers(2**63 - 1)) if seed is None else int(seed)
-        cfg = self.profile.sample(np.random.default_rng(self.seed_used))
-        if self.partial:
-            cfg = subscene(Manipulator(cfg))
-        cfg["scene_revision"] += self.resets
+        if self.scene:
+            built = compile_scene(self.scene)
+            cfg = dict(built.cfg, scene_revision=built.cfg["scene_revision"] + self.resets)
+            self.r = r = Manipulator(compiled=replace(built, cfg=cfg))
+        else:
+            cfg = self.profile.sample(np.random.default_rng(self.seed_used))
+            if self.partial:
+                cfg = subscene(Manipulator(cfg))
+            cfg["scene_revision"] += self.resets
+            self.r = r = Manipulator(cfg)
         self.resets += 1
-        self.r = r = Manipulator(cfg)
         if (r.dt_ns, r.control, r.sample) != (1_000_000, 10, 50):
             raise ValueError("P1-C clock mismatch")
         self.uid = uuid4().hex
-        self.task = Evaluator(r)
+        self.task = (SceneEvaluator if self.scene else Evaluator)(r)
         self.done = False
         if self.camera:
             from core.ipc import connect
@@ -208,12 +279,27 @@ class PickEnv(gym.Env):
         if self.privileged:
             p = s.bodies[-1].pose
             obs["privileged"] = np.r_[p.position_m, p.quat_xyzw, self.task.goal]
+            if self.scene:
+                obs.update(self.ground_truth(s))
         if self.camera:
             from sdk.robot_episode import observe
 
             _, self.arrays, self.frame = observe(self.link, self.r, self.request)
             obs.update(rgb=self.arrays["rgb"].copy(), depth_m=self.arrays["depth"].copy())
         return obs
+
+    def ground_truth(self, s):
+        """Simulator answers for scripts and state policies. Never an image-policy input."""
+        r = self.r
+        obj = r.data.body(r.payload)
+        R = obj.xmat.reshape(3, 3)
+        poses = {b.name: np.r_[b.pose.position_m, b.pose.quat_xyzw] for b in s.bodies}
+        grasp = obj.xpos + R @ [0.0, r.grasp.center_y, r.grasp.tcp_z]
+        return dict(
+            com=obj.xipos.copy(),
+            grasp_frame=np.r_[grasp, tf.matrix_quat_xyzw(R)],
+            objects=np.array([poses[row["id"]] for row in self.scene["instances"]]),
+        )
 
     def step(self, action):
         if self.done:
@@ -242,13 +328,10 @@ class PickEnv(gym.Env):
             self.task.reason = "time_limit"
         obs = self.observe()
         self.done = truncated or terminated
-        return (
-            obs,
-            float(self.task.reason == "placed"),
-            terminated,
-            truncated,
-            dict(tick=r.tick, reason=self.task.reason),
-        )
+        info = dict(tick=r.tick, reason=self.task.reason)
+        if self.scene:
+            info.update(self.task.report())
+        return obs, float(self.task.reason == "placed"), terminated, truncated, info
 
     def close(self):
         self.done = True

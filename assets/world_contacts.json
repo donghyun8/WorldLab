@@ -1,0 +1,21 @@
+{
+  "id": "world-contact-v1",
+  "order": ["slide_1", "slide_2", "torsion_m", "roll_1_m", "roll_2_m"],
+  "targets": {"WorkSurface": "rubber_mat", "GripperPad": "rubber_pad"},
+  "pairs": {
+    "p1b_payload/rubber_mat": {"approximation": {"values": [0.8, 0.8, 0.0005, 0.00005, 0.00005], "source": "P1-B synthetic payload interface"}},
+    "p1b_payload/rubber_pad": {"approximation": {"values": [0.8, 0.8, 0.0005, 0.00005, 0.00005], "source": "P1-B synthetic payload interface"}},
+    "polymer/rubber_mat": {"approximation": {"values": [0.8, 0.8, 0.0005, 0.00008, 0.00008], "source": "AS-02 synthetic 8x rolling floor work surface"}},
+    "polymer/rubber_pad": {"approximation": {"values": [0.8, 0.8, 0.0005, 0.00008, 0.00008], "source": "AS-02 synthetic 8x rolling floor pad"}},
+    "low_friction_coating/rubber_mat": {"override": {"relative_to": "polymer/rubber_mat", "factor": 0.125, "source": "AS-02 controlled low-friction work surface"}},
+    "low_friction_coating/rubber_pad": {"override": {"relative_to": "polymer/rubber_pad", "factor": 0.125, "source": "AS-02 controlled low-friction pad"}}
+  },
+  "between": {
+    "low_friction_coating/low_friction_coating": {"approximation": {"values": [0.1, 0.1, 0.0000625, 0.00001, 0.00001], "source": "W1 synthetic, componentwise minimum of the rubber rows"}},
+    "low_friction_coating/p1b_payload": {"approximation": {"values": [0.1, 0.1, 0.0000625, 0.00001, 0.00001], "source": "W1 synthetic, componentwise minimum of the rubber rows"}},
+    "low_friction_coating/polymer": {"approximation": {"values": [0.1, 0.1, 0.0000625, 0.00001, 0.00001], "source": "W1 synthetic, componentwise minimum of the rubber rows"}},
+    "p1b_payload/p1b_payload": {"approximation": {"values": [0.8, 0.8, 0.0005, 0.00005, 0.00005], "source": "W1 synthetic, componentwise minimum of the rubber rows"}},
+    "p1b_payload/polymer": {"approximation": {"values": [0.8, 0.8, 0.0005, 0.00005, 0.00005], "source": "W1 synthetic, componentwise minimum of the rubber rows"}},
+    "polymer/polymer": {"approximation": {"values": [0.8, 0.8, 0.0005, 0.00008, 0.00008], "source": "W1 synthetic, componentwise minimum of the rubber rows"}}
+  }
+}
