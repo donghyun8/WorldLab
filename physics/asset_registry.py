@@ -7,7 +7,10 @@ from pathlib import Path
 
 import numpy as np
 
+from physics.contact_policy import between, resolve
+
 ROOT = Path(__file__).resolve().parents[1] / "assets" / "registry"
+CONTACTS = ROOT.parent / "world_contacts.json"
 SCHEMA = "worldlab.asset/1"
 SLUG = re.compile("[a-z][a-z0-9_]{0,39}")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -96,6 +99,15 @@ def validate(doc):
     return doc
 
 
+def known_surface(name):
+    """Every row this material needs on the bench, in the gripper and against other objects."""
+    table = json.loads(CONTACTS.read_bytes())
+    for role in table["targets"]:
+        resolve(table, name, role)
+    for other in {key.split("/")[0] for key in table["pairs"]}:
+        between(table, name, other)
+
+
 def path(asset_id, version, root=ROOT):
     require(SLUG.fullmatch(asset_id) and VERSION.fullmatch(version), "asset identity")
     return Path(root) / asset_id / (version + ".json")
@@ -116,6 +128,7 @@ def load(asset_id, version="1.0.0", root=ROOT):
 def publish(doc, root=ROOT):
     """Same content is a no-op. A published version never changes."""
     validate(doc)
+    known_surface(doc["surface"])
     doc = dict(doc, sha256=digest(doc))
     file = path(doc["asset_id"], doc["version"], root)
     if file.is_file():

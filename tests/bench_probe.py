@@ -1,0 +1,166 @@
+"""Real buttons, keys and drags on a copy of the Godot project. The product has no test hook."""
+
+import shutil
+from contextlib import contextmanager
+from pathlib import Path
+
+from core import ipc
+
+INPUT = """
+    if msg is Dictionary and msg.has("probe"):
+        var cmd = msg.probe
+        var desk = finder.desk
+        if cmd[0]=="press":
+            desk.buttons[cmd[1]].pressed.emit()
+        elif cmd[0]=="asset":
+            for i in desk.assets.item_count:
+                if desk.assets.get_item_text(i)==cmd[1]:
+                    desk.assets.select(i)
+        elif cmd[0]=="file":
+            for i in desk.files.item_count:
+                if desk.files.get_item_text(i)==cmd[1]:
+                    desk.files.select(i)
+        elif cmd[0]=="model":
+            desk.send(["model",cmd[1]])
+        elif cmd[0]=="menu":
+            studio.toggle()
+            studio.choose(cmd[1])
+        elif cmd[0]=="key":
+            var key = InputEventKey.new()
+            key.set_meta("studio_test",true)
+            key.keycode = OS.find_keycode_from_string(cmd[1])
+            key.pressed = true
+            get_viewport().push_input(key,true)
+        elif cmd[0]=="photo":
+            get_viewport().get_texture().get_image().save_png(cmd[1])
+        elif cmd[0]=="drag":
+            var a: Vector2 = desk.eye.unproject_position(desk.spot(cmd[1]))
+            var to := vec(cmd[2])
+            var b: Vector2 = desk.eye.unproject_position(to)
+            for step in [["motion",a],["down",a],["motion",b],["up",b]]:
+                var event = InputEventMouseMotion.new() if step[0]=="motion" else InputEventMouseButton.new()
+                if step[0]!="motion":
+                    event.button_index = MOUSE_BUTTON_LEFT
+                    event.pressed = step[0]=="down"
+                event.set_meta("studio_test",true)
+                event.position = step[1]
+                get_viewport().push_input(event,true)
+"""
+READBACK = """
+        if "desk" in finder and finder.desk and "buttons" in finder.desk:
+            var d = finder.desk
+            var off := []
+            for key in d.buttons:
+                if d.buttons[key].disabled:
+                    off.append(key)
+            ack.controls.probe = {"world":str(get_instance_id()),"disabled":off,"notice":finder.footer.text,
+                "objects":d.data.objects.size(),"guide":d.guide.text,"chosen":d.chosen.text,
+                "ring":xyz(nodes.placement_ring.global_position) if nodes.has("placement_ring") else null}
+"""
+# Every drawn frame during a transition, reduced to a small grey image.
+FRAMES = """
+func _after_draw() -> void:
+    if studio != null and studio.has_meta("film"):
+        var img := get_viewport().get_texture().get_image()
+        img.resize(96,54,Image.INTERPOLATE_BILINEAR)
+        img.convert(Image.FORMAT_L8)
+        var film: Array = studio.get_meta("film")
+        film.append([Time.get_ticks_usec(),Marshalls.raw_to_base64(img.get_data())])
+"""
+
+
+def project(tmp_path, film=False):
+    copy = shutil.copytree(ipc.ROOT / "godot", tmp_path / "godot", ignore=shutil.ignore_patterns(".godot"))
+    # Desktop events of the real user must not reach the hidden test window.
+    finder = copy / "finder.gd"
+    text = finder.read_text(encoding="utf8")
+    handler = "func _input(e: InputEvent) -> void:\n"
+    assert handler in text
+    finder.write_text(text.replace(
+        handler, handler + '    if not e.has_meta("studio_test"):\n        return\n'), encoding="utf8")
+    # Nor may the window take focus, or its buttons react to the real mouse.
+    shell = copy / "studio.gd"
+    text = shell.read_text(encoding="utf8")
+    ready = "func _ready() -> void:\n"
+    assert ready in text
+    shell.write_text(text.replace(
+        ready, ready + "    DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_MOUSE_PASSTHROUGH,true)\n"
+        "    DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS,true)\n"), encoding="utf8")
+    main = copy / "main.gd"
+    text = main.read_text(encoding="utf8")
+    marker = '    if msg is Dictionary and msg.has("studio_enter"):'
+    ack = "        if studio != null:\n            studio.annotate(ack.controls, finder)"
+    assert marker in text and ack in text
+    extra = INPUT
+    if film:
+        extra += """
+        if cmd[0]=="film":
+            studio.set_meta("film",[])
+        elif cmd[0]=="cut":
+            var out := FileAccess.open(cmd[1],FileAccess.WRITE)
+            out.store_string(JSON.stringify(studio.get_meta("film")))
+            out.close()
+            studio.remove_meta("film")
+        elif cmd[0]=="cover":
+            studio.still.modulate.a = cmd[1]
+"""
+        text = text.replace("func _after_draw() -> void:\n", FRAMES)
+    text = text.replace(marker, extra + marker).replace(ack, READBACK + ack)
+    main.write_text(text, encoding="utf8")
+    return Path(tmp_path)
+
+
+class Player:
+    """Drives one Studio through its window. Python only ticks the loop."""
+
+    def __init__(self, app, link):
+        self.app, self.link, self.probe, self.pending = app, link, {}, []
+        exchange = link._exchange
+
+        def send(msg, *args, **kwargs):
+            if self.pending and ("physics_ui" in msg or "poses" in msg and link.presented is not None):
+                msg["probe"] = self.pending.pop(0)
+            reply = exchange(msg, *args, **kwargs)
+            if isinstance(reply, dict) and "probe" in reply.get("controls", {}):
+                self.probe = reply["controls"]["probe"]
+            return reply
+
+        link._exchange = send
+
+    def tick(self, n=1):
+        for _ in range(n):
+            assert self.app.tick(self.link, 0.016)
+
+    def do(self, *cmd, n=5):
+        self.pending.append(cmd)
+        self.tick(n)
+        assert not self.pending, cmd
+
+    def until(self, done, limit=600000):
+        for _ in range(limit):
+            if done():
+                return
+            self.tick()
+        raise AssertionError("no progress")
+
+
+@contextmanager
+def studio(app, tmp_path, monkeypatch, film=False):
+    monkeypatch.setattr(ipc, "ROOT", project(tmp_path, film))
+    monkeypatch.delenv("WORLDLAB_INTERACTIVE", raising=False)
+    try:
+        with ipc.connect(app.work.bench.cfg, renderer="forward_plus", timeout=30,
+                         gameplay=True, studio=True) as link:
+            monkeypatch.setenv("WORLDLAB_INTERACTIVE", "1")  # keeps sensor workers off screen
+            player = Player(app, link)
+            handle = app.bench.handle
+
+            def traced(cmd):
+                handle(cmd)
+                print("CMD", cmd, app.bench.state, app.bench.notice, flush=True)
+
+            app.bench.handle = traced
+            player.tick()
+            yield player
+    finally:
+        app.close()

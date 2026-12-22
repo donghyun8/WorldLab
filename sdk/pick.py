@@ -163,6 +163,13 @@ class SceneEvaluator(Evaluator):
         self.closing = self.foreign_contact = False
         self.start = {n: r.data.body(n).xpos.copy() for n in r.others}
         self.shift = 0.0
+        self.yaw_error = self.heading_error(r)
+
+    def heading_error(self, r):
+        """Signed heading minus the goal yaw, wrapped to half a turn. Not part of success."""
+        R = r.data.body(r.payload).xmat.reshape(3, 3)
+        error = np.arctan2(R[1, 0], R[0, 0]) - r.object_yaw[1]
+        return float(np.arctan2(np.sin(error), np.cos(error)))
 
     def before_closing(self, r):
         # The first command that leaves the open position by a tenth. No fixed schedule.
@@ -181,12 +188,14 @@ class SceneEvaluator(Evaluator):
             self.foreign_contact = True
         for name, start in self.start.items():
             self.shift = max(self.shift, float(np.linalg.norm(r.data.body(name).xpos - start)))
+        self.yaw_error = self.heading_error(r)
 
     def report(self):
         return dict(
             early_contact=self.early_contact,
             foreign_contact=self.foreign_contact,
             neighbor_shift_m=self.shift,
+            final_yaw_err=self.yaw_error,  # rad
         )
 
 

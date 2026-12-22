@@ -8,11 +8,12 @@ from time import perf_counter, sleep
 from build_mode import Session
 from core.ipc import ProtocolError, connect
 from physical_mode import Console
-from robot_lab import RobotLab, package_options, placement
+from robot_lab import RobotLab, SceneLayout, package_options, placement
 from sdk.jobs import INTERACTIVE, Manager
 from sdk.manipulator import Manipulator
 from sdk.policy_package import Package
 from sdk.reinforcement import positions
+from sdk.workbench import RUN, Workbench
 from spike_c import tour
 
 TOOLS = {"explore", "build", "sensor", "capture", "dataset", "deploy"}
@@ -25,7 +26,7 @@ class Studio:
         self.work.view = tour(0)
         self.roaming = self.work.view
         self.mode = "explore"
-        self.gravity = self.robot = None
+        self.gravity = self.robot = self.bench = None
         self.validator = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="placement"
         )
@@ -34,6 +35,8 @@ class Studio:
     def close(self):
         self.validator.shutdown(wait=True, cancel_futures=True)
         try:
+            if self.bench:
+                self.bench.close()
             if self.robot:
                 self.robot.close()
         finally:
@@ -44,7 +47,7 @@ class Studio:
     def switch(self, link, room, notice=""):
         if self.work.panel:
             raise ProtocolError("close the current tool first")
-        if room not in TOOLS and room not in ("robot", "gravity"):
+        if room not in TOOLS and room not in ("robot", "gravity", "bench"):
             raise ProtocolError("unknown studio route")
         if self.pending:
             self.pending[1].cancel()
@@ -54,6 +57,8 @@ class Studio:
             self.robot.suspend()
         if self.gravity:
             self.gravity.lab.running = False
+        if self.bench:
+            self.bench.suspend()
         if self.mode in TOOLS and self.work.cmd and not self.work.cmd["editing"]:
             self.roaming = self.work.view
         self.work.cmd = None
@@ -73,6 +78,10 @@ class Studio:
         elif room == "robot":
             self.robot = self.robot or RobotLab()
             scene = dict(self.robot.scene, scene_revision=self.robot.r.revision)
+        elif room == "bench":
+            self.bench = self.bench or Workbench()
+            self.bench.rebuild = False
+            scene = self.bench.scene
         link.enter_studio(scene, room, notice=notice)
         self.mode = room
         print("STUDIO", room, flush=True)
@@ -83,6 +92,41 @@ class Studio:
         self.robot.close()
         self.robot = updated
         link.scene = updated.scene
+
+    def set_layout(self, layout):
+        """Another object set on the robot desk. The caller switches worlds afterwards."""
+        old = self.robot
+        updated = RobotLab(layout, None, old)
+        if old:
+            old.close()
+            if old.model:
+                self.jobs.interactive(False)
+        self.robot = updated
+
+    def tick_bench(self, link, commands):
+        ui = self.bench
+        ui.poll()
+        for cmd in commands:
+            if ui.revision != link.revision:
+                break  # the player has not seen this layout yet
+            if cmd == ["desk"]:
+                try:
+                    if not ui.editable():
+                        raise ValueError("먼저 실행을 정지하세요")
+                    self.set_layout(SceneLayout(ui.spec))
+                except (ValueError, ArithmeticError) as error:
+                    ui.notice = "로봇 조작에서 열 수 없어요: " + str(error)[:80]
+                    continue
+                self.switch(link, "robot", "작업대 장면   ·   모델을 고르고 실행하세요")
+                return
+            ui.handle(cmd)
+        if ui.rebuild:
+            ui.rebuild = False
+            link.enter_studio(ui.scene, "bench")
+            return
+        link.scene = ui.scene
+        if link.revision == ui.revision and ui.state == RUN and not ui.paused:
+            ui.advance()
 
     def start_job(self, link, kind):
         old = self.robot
@@ -151,7 +195,7 @@ class Studio:
         if self.mode in TOOLS:
             info, _, _ = self.work.update(link, dt)
         else:
-            ui = self.robot if self.mode == "robot" else self.gravity
+            ui = {"robot": self.robot, "gravity": self.gravity, "bench": self.bench}[self.mode]
             if self.mode == "robot":
                 if self.jobs.future and self.jobs.future.done():
                     self.finish_job(link)
@@ -171,10 +215,15 @@ class Studio:
                 self.jobs.cancel()
             return True
         if choice:
+            if choice == "robot" and self.robot and isinstance(self.robot.layout, SceneLayout):
+                self.set_layout(None)  # the menu always opens the original desk
             self.switch(link, choice)
         elif not info["studio"]["menu"] and self.mode not in TOOLS:
             if self.pending:
                 self.finish_move(link)
+                return True
+            if self.mode == "bench":
+                self.tick_bench(link, info["commands"])
                 return True
             for cmd in info["commands"]:
                 if self.mode == "robot" and isinstance(cmd, list) and cmd:
@@ -300,7 +349,9 @@ def run():
                     break
                 last = start
                 # Preview polls follow the viewport. Only running control uses the 20 Hz clock.
-                if app.mode == "robot" and not app.robot.paused:
+                if (app.mode == "robot" and not app.robot.paused) or (
+                    app.mode == "bench" and app.bench.state == RUN and not app.bench.paused
+                ):
                     sleep(max(0, 0.05 - (perf_counter() - start)))
     finally:
         app.close()

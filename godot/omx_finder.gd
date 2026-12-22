@@ -9,7 +9,7 @@ var desk
 func setup(settings: Dictionary) -> void:
     super.setup(settings)
     if settings.omx.has("lab"):
-        desk = load("res://robot_desk.gd").new()
+        desk = load("res://bench_desk.gd" if settings.omx.lab.has("bench") else "res://robot_desk.gd").new()
         add_child(desk)
         desk.setup(self,get_parent().studio,settings.omx.lab)
         screen.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -45,6 +45,9 @@ func refresh(ui: Dictionary) -> void:
         desk.refresh(ui.lab)
         tips.text = "SPACE   Run / Pause     N   Step     R   Reset     C   Swap     M   Main     V   Inset     1 2 3   RGB / Z / ID     F1   Menu"
         footer.text = ui.message
+        if ui.lab.has("bench"):
+            title.text = "WorldLab     /     WORKBENCH"
+            tips.text = "SPACE   실행 / 일시정지     N   한 단계     R   정지하고 편집     C   맞바꾸기     M   메인     V   보조     1 2 3   RGB / Z / ID     F1   메뉴"
     if ui.get("recording", false):
         footer.text = "REC    SPACE   Run / Pause      N   50 ms      P   Save & exit      R   Retry      ESC   Discard"
     legend.text = ui.view + "     /     " + NAMES[selected]

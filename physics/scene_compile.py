@@ -263,10 +263,11 @@ def build(spec, root, base, rules):
     cfg["contact_pairs"] = report
     cfg["world"] = {
         "spec": spec, "scene_sha256": digest(spec),
+        "mjcf_sha256": sha256(xml.encode()).hexdigest(),
         "aligned": aligned,
         "assets": {n: registry.reference(a) for n, a in assets.items()},
     }
     return Compiled(
         mj.MjModel.from_xml_string(xml, files), cfg, report, xml,
-        digest(spec), sha256(xml.encode()).hexdigest(),
+        cfg["world"]["scene_sha256"], cfg["world"]["mjcf_sha256"],
     )

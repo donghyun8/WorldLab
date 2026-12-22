@@ -24,7 +24,7 @@ from sdk.paired_camera import paired_camera, ring_radii, ring_scene
 from sdk.policy_package import Package, Registry
 from sdk.reinforcement import DUAL, patch_for, protocol, stored_scores
 from sdk.robot_episode import camera_request
-from sdk.scene_task import validate_path
+from sdk.scene_task import log_run, validate_path
 
 OUT = ROOT / "outputs"
 BASE, E2 = OUT / "P1E", OUT / "P1E2"
@@ -616,12 +616,31 @@ class RobotLab(Panel):
             self.env.close()
             self.suspend()
             self.result = "error"
+            self.log("error", reason=str(error)[:200])
             self.notice = "Policy error    /    R   Reset    /    " + str(error)[:80]
+
+    def log(self, event, **row):
+        """Saved scenes only. A forced run on another asset stays visible afterwards."""
+        world = self.r.cfg.get("world")
+        if world:
+            log_run(
+                event=event,
+                controller=self.model.key,
+                episode=self.uid,
+                scene_sha256=world["scene_sha256"],
+                asset_mismatch=self.current.get("asset"),
+                domain=self.current["status"],
+                differences=self.current["differences"],
+                tick=self.r.tick,
+                **row,
+            )
 
     def policy_step(self):
         if self.env.done:
             return
         env = self.env
+        if self.r.tick == 0:
+            self.log("start")
         vision = self.model.family == "Vision"
         if vision and not self.read:
             self.read = self.worker.enter_context(
@@ -643,6 +662,7 @@ class RobotLab(Panel):
         self.notice = "Policy    /    20 Hz simulation"
         if env.done:
             self.result = info["reason"]
+            self.log("end", **{k: v for k, v in info.items() if k != "tick"})
             self.suspend()
             self.notice = (
                 info["reason"].upper() + "     /     R   Retry      P   Next layout"

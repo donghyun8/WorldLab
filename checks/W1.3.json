@@ -1,0 +1,31 @@
+{
+ "tests": [
+  "test_w13"
+ ],
+ "commands": [
+  {
+   "name": "latency",
+   "args": [
+    "-m",
+    "tools.w1.latency",
+    "outputs/W1/w13/latency.json"
+   ],
+   "limit_s": 300,
+   "modes": [
+    "final"
+   ]
+  },
+  {
+   "name": "record",
+   "args": [
+    "-m",
+    "tools.w1.record_assets",
+    "outputs/W1/w13/episodes"
+   ],
+   "limit_s": 600,
+   "modes": [
+    "final"
+   ]
+  }
+ ]
+}

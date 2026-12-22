@@ -1,12 +1,12 @@
 extends CanvasLayer
 
 # Lives above the 3D worlds. Never attached to a sensor viewport.
-const ROOMS = ["explore","build","sensor","capture","dataset","deploy","gravity","robot"]
-const TITLES = ["자유 탐험","물체 배치","센서 카메라","자동 수집","데이터셋","물체 검출","중력 실험","로봇 조작"]
+const ROOMS = ["explore","build","sensor","capture","dataset","deploy","gravity","robot","bench"]
+const TITLES = ["자유 탐험","물체 배치","센서 카메라","자동 수집","데이터셋","물체 검출","중력 실험","로봇 조작","통합 작업대"]
 const DESCRIPTIONS = [
     "WASD 이동   ·   Q/E 높이 조절","드래그로 이동하고 회전하기","RGB · 깊이 · 물체 ID 촬영",
     "대상과 촬영 조건 정하기","수집한 이미지와 라벨 살펴보기","카메라에 모델 예측 표시하기",
-    "낙하 · 마찰 · 쌓기 실험","블록과 목표를 드래그하고 직접 조작하거나 학습 모델로 실행하기"]
+    "낙하 · 마찰 · 쌓기 실험","직접 조작하거나 학습 모델로 실행하기","물체 배치 · 저장 · 실행 · 기록"]
 const SAVE = "user://studio_audio.cfg"
 const TEAL = Color("83edcf")
 const PAPER = Color("eef7ff")
@@ -35,6 +35,8 @@ var main_button: Button
 var inset_button: Button
 var nearby := Label.new()
 var point_to := ""
+var cover := CanvasLayer.new()
+var still := TextureRect.new()
 const STATIONS = {
     "target_12":"build", "arm_mockup_16":"robot", "sensor_head_17":"sensor",
     "sensor_head_19":"sensor", "station_35":"dataset", "station_36":"deploy"
@@ -106,7 +108,7 @@ func _ready() -> void:
     button(page,Button.new(),"돌아가기    Esc",Rect2(1048,50,200,54),toggle)
     for i in ROOMS.size():
         var tile := Button.new()
-        button(page,tile,"",Rect2(48+406*(i%3),186+144*floori(i/3.0),796 if ROOMS[i]=="robot" else 390,128),choose.bind(ROOMS[i]))
+        button(page,tile,"",Rect2(48+406*(i%3),186+144*floori(i/3.0),390,128),choose.bind(ROOMS[i]))
         label(tile,Label.new(),str(i+1),22,23,22,TEAL)
         label(tile,Label.new(),TITLES[i],63,17,27,PAPER)
         label(tile,Label.new(),DESCRIPTIONS[i],22,74,20,MUTED)
@@ -123,6 +125,13 @@ func _ready() -> void:
     label(page,level,"",1137,683,23,TEAL)
     label(page,Label.new(),"F1   메뉴 열기      ·      F8   음악 켜기 / 끄기",48,788,19,MUTED)
     button(page,Button.new(),"게임 종료",Rect2(1048,778,200,54),choose.bind("quit"))
+    # Holds the last frame while an edited bench is rebuilt behind it.
+    cover.layer = 90
+    cover.visible = false
+    still.size = Vector2(1920,1080)
+    still.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    cover.add_child(still)
+    add_child(cover)
     add_child(music)
     settings.load(SAVE)
     muted = settings.get_value("sound","muted",false)
@@ -169,6 +178,11 @@ func toggle() -> void:
     if "collection_ui" in active_finder and active_finder.collection_ui != null:
         tip("현재 패널을 Esc로 닫은 뒤 메뉴를 열 수 있습니다.")
         return
+    if current=="bench" and active_finder.desk:
+        if active_finder.desk.data.recording or active_finder.desk.data.checking:
+            tip("기록이나 경로 검사가 끝난 뒤 메뉴를 열 수 있습니다.   R   취소")
+            return
+        active_finder.desk.cancel()
     if current=="robot" and active_finder.desk:
         if active_finder.desk.data.get("job",{}).get("busy",false):
             tip("진행 중인 GPU 작업을 먼저 취소해 주세요.")
@@ -195,7 +209,13 @@ func choose(room: String) -> void:
     busy = true
     message.text = "불러오는 중…"
 
+func uncover() -> void:
+    cover.visible = false
+
 func enter(room: String, notice: String) -> void:
+    if room == current and room == "bench":
+        still.texture = ImageTexture.create_from_image(get_viewport().get_texture().get_image())
+        cover.visible = true
     current = room
     active_finder = null
     hint_until = 0
@@ -262,6 +282,7 @@ func attach(finder) -> void:
             quick(KEY_TAB,"물체 선택")
         else:
             action_button = quick(KEY_P,"")
+            action_button.visible = current == "robot"
             quick(KEY_C,"화면 맞바꾸기")
             main_button = quick(KEY_M,"")
             inset_button = quick(KEY_V,"")
@@ -282,7 +303,7 @@ func intercept(e: InputEvent, finder) -> bool:
         if e.keycode == KEY_F1 or (e.keycode == KEY_ESCAPE and (menu.visible or not ("collection_ui" in finder and finder.collection_ui != null))):
             toggle()
             return true
-        if menu.visible and e.keycode >= KEY_1 and e.keycode <= KEY_8:
+        if menu.visible and e.keycode >= KEY_1 and e.keycode <= KEY_9:
             choose(ROOMS[e.keycode - KEY_1])
             return true
     if menu.visible:

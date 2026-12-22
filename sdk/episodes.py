@@ -25,6 +25,7 @@ from spike_c import SIZE
 
 DEFAULT_RESET = Reset()
 INSTRUCTION = "Pick up the yellow block and place it on the opposite side of the mat."
+SCENE_INSTRUCTION = "Pick up the target object and place it on the marked goal."
 
 
 def sample(env, obs):
@@ -62,10 +63,13 @@ def transition(env, i, label, action, phase, result):
 
 def audit(path, staged=False):
     meta, observations, steps = read_episode(path, staged=staged)
+    if "world" in meta["scene"]:
+        source = {"scene": meta["scene"]["world"]["spec"]}
+    else:
+        kind = Patch if "half_width_m" in meta["profile"] else Reset
+        source = {"profile": kind(**meta["profile"])}
     with PickEnv(
-        profile=(Patch if "half_width_m" in meta["profile"] else Reset)(
-            **meta["profile"]
-        ),
+        **source,
         partial=meta["partial"],
         chunk=meta["chunk"],
         horizon=meta["horizon"],
@@ -137,6 +141,8 @@ def audit(path, staged=False):
                 raise ValueError(f"replay mismatch {i}")
         if meta["peak_lift_m"] != env.task.peak:
             raise ValueError("incorrect lift")
+        if env.scene and digest(meta["outcome"]) != digest(env.task.report()):
+            raise ValueError("incorrect outcome")
         if not env.done:
             raise ValueError("incomplete trajectory")
     return meta
@@ -166,8 +172,14 @@ def record(
     instruction=INSTRUCTION,
     teleop_ram_mib=0,
     progress=None,
+    scene=None,
+    watch=None,
 ):
-    """One run. Operator is a context manager returning a tick-sampled callable."""
+    """One run. Operator is a context manager returning a tick-sampled callable.
+
+    A saved scene replaces the profile. watch(env) sees every observation boundary and
+    may raise to discard the run.
+    """
     from contextlib import nullcontext
 
     pair = camera == PAIR
@@ -188,12 +200,15 @@ def record(
         raise ValueError("manual recording uses clean 20 Hz goals")
     if not operator and horizon > 160:
         raise ValueError("expert lasts at most 8 seconds")
+    if scene is not None and instruction == INSTRUCTION:
+        instruction = SCENE_INSTRUCTION
     if not instruction.strip():
         raise ValueError("empty instruction")
     root = Path(root)
     recover(root)
     with PickEnv(
         profile=profile,
+        scene=scene,
         partial=partial,
         chunk=chunk,
         horizon=horizon,
@@ -225,6 +240,8 @@ def record(
                     i = len(steps)
                     if progress:
                         progress(i)
+                    if watch:
+                        watch(env)
                     frames.append(
                         dict(sample(env, obs), observation_available_ns=available)
                     )
@@ -277,7 +294,7 @@ def record(
                 seed=env.seed_used,
                 goal_m=env.task.goal.tolist(),
                 teleop_ram_mib=teleop_ram_mib,
-                profile=asdict(profile),
+                profile=None if env.scene else asdict(profile),
                 perturb_m=perturb_m,
                 partial=partial,
                 chunk=chunk,
@@ -302,6 +319,8 @@ def record(
                 if metrics
                 else None,
             )
+            if env.scene:
+                meta["outcome"] = env.task.report()
             if pair:
                 meta["visual_scene_hash"] = digest(visual_scene(env))
                 start = time_ns()

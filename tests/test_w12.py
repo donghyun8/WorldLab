@@ -34,6 +34,11 @@ GRASPS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def run_log(tmp_path, monkeypatch):
+    monkeypatch.setattr("sdk.scene_task.RUNS", tmp_path / "robot-runs.jsonl")
+
+
 def quat(yaw):
     return [0.0, 0.0, float(np.sin(yaw / 2)), float(np.cos(yaw / 2))]
 

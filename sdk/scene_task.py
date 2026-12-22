@@ -2,14 +2,26 @@
 
 import json
 from functools import lru_cache
+from time import time_ns
 
 import mujoco as mj
 import numpy as np
 
+from core.ipc import ROOT
 from physics.omx import FINGERS, LINKS
 from physics.scene_compile import compile_scene
 from physics.scene_spec import canonical
 from sdk.manipulator import Manipulator, trajectory
+
+
+RUNS = ROOT / "captures/robot-runs.jsonl"
+
+
+def log_run(**row):
+    """One line per event of a saved-scene run in Studio, whoever controls the robot."""
+    RUNS.parent.mkdir(parents=True, exist_ok=True)
+    with RUNS.open("a", encoding="utf8") as f:
+        f.write(json.dumps(dict(at_ns=time_ns(), **row), allow_nan=False) + "\n")
 
 
 def validate_path(r):

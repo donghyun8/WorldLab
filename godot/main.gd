@@ -449,6 +449,7 @@ func _present() -> void:
     var info: Dictionary = finder.controls()
     if studio != null:
         studio.annotate(info, finder)
+        studio.uncover()
     var current := {}
     for key in moving:
         current[key] = _read_pose(moving[key])
