@@ -30,13 +30,16 @@ def subscene(world):
                 distance += 2 * np.linalg.norm(m.jnt_pos[j])
             b = m.body_parentid[b]
         reach = max(reach, distance)
-    radius = float(np.linalg.norm(world.obj["size_m"]) / 2)
+    if "rigid_payload" in world.cfg:
+        radius = float(np.linalg.norm(world.obj["vertices_m"],axis=1).max())
+    else:
+        radius = float(np.linalg.norm(world.obj["size_m"]) / 2)
     envelope = reach + 2 * radius
     cfg = deepcopy(world.cfg)
     cfg["scene_revision"] += 1
     removed = []
     for obj in cfg["objects"]:
-        if obj["role"] != "Static Collision" or obj["shape"] != "box" or obj["id"] == "target_12":
+        if obj["role"] != "Static Collision" or obj["shape"] != "box" or obj["id"] == world.support:
             continue
         dist = np.linalg.norm(np.subtract(obj["position_m"], world.p["base_m"]))
         if dist > envelope + np.linalg.norm(obj["size_m"]) / 2:
@@ -50,7 +53,7 @@ class Evaluator:
     """Monitor every physics tick, independently of expert phases and action source."""
 
     def __init__(self, r):
-        self.goal = target(r.p, True, r.obj["size_m"][2] / 2)
+        self.goal = target(r.p, True, r.grasp.rest_z)
         self.held = self.rest = 0
         self.carried = self.arrived = False
         self.reason = ""
@@ -63,7 +66,7 @@ class Evaluator:
         self.trace = sha256()
 
     def tick(self, r):
-        obj = r.data.body("block")
+        obj = r.data.body(r.payload)
         pos = obj.xpos
         region = r.cfg.get("subscene")
         if region and np.linalg.norm(pos - r.p["base_m"]) > region["payload_center_limit_m"]:
@@ -75,7 +78,7 @@ class Evaluator:
             hits = r.contact_state()
             self.contacts.extend(dict(tick=r.tick, **h) for h in hits)
             for c in hits:
-                if "block" in (c["a"], c["b"]) and c["normal_N"] > 0:
+                if r.payload in (c["a"], c["b"]) and c["normal_N"] > 0:
                     touched.update((c["a"], c["b"]))
         else:
             # Evaluation only. Keep the same force sign test without serializing contact logs.
@@ -83,11 +86,11 @@ class Evaluator:
 
             if not hasattr(self, "entities"):
                 self.entities = [r.geom_entities[r.model.geom(i).name] for i in range(r.model.ngeom)]
-                self.block = r.model.geom("block").id
+                self.payload_geoms = set(np.flatnonzero(r.model.geom_bodyid == r.payload_id))
                 self.wrench = np.zeros(6)
             for i, c in enumerate(r.data.contact):
                 a, b = c.geom
-                if a != self.block and b != self.block:
+                if a not in self.payload_geoms and b not in self.payload_geoms:
                     continue
                 mj.mj_contactForce(r.model, r.data, i, self.wrench)
                 axes = c.frame.reshape(3, 3)
@@ -97,8 +100,8 @@ class Evaluator:
             self.early_contact = True
         if touched.issuperset(FINGERS):
             self.grasped = True
-        supported = "target_12" in touched
-        dual = touched == {"block", *FINGERS}
+        supported = r.support in touched
+        dual = touched == {r.payload, *FINGERS}
         dz = pos[2] - self.goal[2]
         err = np.linalg.norm(pos[:2] - self.goal[:2])
         self.peak = max(self.peak, float(dz))
@@ -127,10 +130,10 @@ class Evaluator:
             self.arrived
             and supported
             and touched.isdisjoint(FINGERS)
-            and r.opening() > r.obj["size_m"][1]
+            and r.opening() > r.grasp.width
             and abs(dz) <= 0.002
             and err <= 0.015
-            and np.linalg.norm(r.data.joint("block").qvel[:3]) <= 0.005
+            and np.linalg.norm(r.data.joint(r.payload).qvel[:3]) <= 0.005
         ):
             self.rest += 1
         else:

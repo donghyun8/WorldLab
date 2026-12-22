@@ -1,0 +1,11 @@
+{
+  "profile": "A4",
+  "bulk": {"material": "polymer", "size_mm": [50, 40, 30], "kg_m3": 500},
+  "insert": {"material": "metal", "size_mm": [25, 20, 20], "kg_m3": 7500},
+  "revisions": {
+    "A": {"centers_mm": [], "surface": "polymer"},
+    "B": {"centers_mm": [[0, 0, 0]], "surface": "polymer"},
+    "C": {"centers_mm": [[9, 7, 4]], "surface": "low_friction_coating"}
+  },
+  "source": "WorldLab AS-02 synthetic design. Density and interface assumptions are not measurements."
+}

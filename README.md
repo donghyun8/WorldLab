@@ -491,7 +491,7 @@ $study = "outputs/p1e2"
 
 [빌드 도구](tools/asset_pipeline.py)는 NVIDIA SimReady의 `Robotics-Prop 4.0.0` 필수 규칙과 MuJoCo의 `Core`, `RigidBody` 항목을 검사합니다. 기본 USD에 [MuJoCo 전용 레이어](assets/usd/block/runnables/physics/mujoco.usda)를 선택적으로 결합하고, [실험 설정](scenes/grasp.json)에 따라 블록과 그리퍼·작업 매트 사이의 접촉 조건을 기록합니다. 마찰값은 가상 실험용으로 설정했습니다.
 
-현재 지원하는 형상은 질량이 균일하게 분포한 직육면체 하나입니다. 같은 치수로 Godot은 화면에 보이는 상자를, MuJoCo는 여덟 꼭짓점의 볼록 충돌체를 만듭니다. 기본 장면은 저장소에 포함된 [컴파일 결과](assets/usd/block.json)를 사용하므로 **파지 실험만 실행할 때는 USD 도구를 설치할 필요가 없습니다.**
+기본 파지 장면은 질량이 균일하게 분포한 직육면체를 사용합니다. 같은 치수로 Godot은 화면에 보이는 상자를, MuJoCo는 여덟 꼭짓점의 볼록 충돌체를 만듭니다. 기본 장면은 저장소에 포함된 [컴파일 결과](assets/usd/block.json)를 사용하므로 **파지 실험만 실행할 때는 USD 도구를 설치할 필요가 없습니다.**
 
 <details>
 <summary>USD 원본을 수정하고 파지 실험을 다시 검증하려면</summary>
@@ -519,6 +519,113 @@ foreach ($name in 'author','validation') {
 - [USD 도입 전 실험](tests/fixtures/p1b_reference.json)과 비교할 때는 최고 상승 높이와 최종 배치 오차가 각각 0.5 mm 이내로 일치하고, 성공 여부와 실패 단계가 같아야 합니다.
 
 원본 로그 두 세트에 약 0.5 GB가 필요합니다. 결과는 콘솔에 출력된 `outputs/usd-…` 폴더에서 확인할 수 있습니다.
+
+</details>
+
+### U자 브래킷의 홈에 손가락이 들어갈까요?
+
+[Open CASCADE로 제작한 STL](assets/as01/bracket.stl)에서 24 mm 홈이 보이더라도 단일 볼록 충돌체는 입구를 막습니다. [OMX-F 손가락을 0.1 mm씩 내리는 검사](tools/as01/jaw.py)에서 단일 외피는 입구에서 접촉했고, 수동 박스 세 개와 CoACD 분할 후 CAD 평면을 복원한 충돌체는 12 mm까지 접촉 없이 진입했습니다. 고정된 부품에서 간섭을 검사하는 실험입니다. 파지해 들어 올리는 단계는 아직 검증하지 않았습니다.
+
+<details>
+<summary>AS-01 기준품을 빌드하고 센서와 실제 접촉을 비교하려면</summary>
+
+위의 USD 환경과 Godot 4.8 Forward+를 준비하고 GODOT_EXE에 실행 파일 경로를 지정합니다. 아래 명령은 새 결과 경로를 사용합니다. 형상 도구와 런타임의 Python 환경은 분리됩니다.
+
+~~~powershell
+py -3.11 -m venv .tools/as01
+.tools/as01/Scripts/python.exe -m pip install --only-binary=:all: -r tools/as01/geometry.lock
+$dest = "outputs/as01-$(Get-Date -Format yyyyMMdd-HHmmss)"
+foreach ($i in 1..3) {
+    .venv/Scripts/python.exe -m tools.as01.build assets/as01/bracket.stl "$dest/build$i" --unit mm --density 1000
+    if ($LASTEXITCODE) { throw "AS-01 build failed" }
+}
+.venv/Scripts/python.exe -m tools.as01.verify "$dest/build1" "$dest/build2" "$dest/build3" "$dest/report"
+.venv/Scripts/python.exe -m tools.as01.demo "$dest/build1" "$dest/cavity.mp4"
+~~~
+
+[빌드](tools/as01/build.py)는 단일 폐곡면 STL에서 SI 물성을 계산하고 OpenUSD 두 환경과 SimReady에서 확인합니다. [검증](tools/as01/verify.py)은 기준품 치수를 사용해 세 충돌체의 낙하·정착·홈 진입과 Godot RGB·Depth·ID를 검사합니다. 검증 출력은 `report/summary.json`에 남습니다. 선택적인 영상 생성에는 FFmpeg와 Windows Segoe UI 글꼴이 필요합니다.
+
+이 기준품은 1,000 kg/m³ 균일 밀도를 가정했습니다. 자동 분할의 3개 Hull 상한과 축 정렬 평면 복원도 이 실험에 맞춘 설정입니다. 다른 CAD의 충돌 품질은 별도로 검증해야 합니다.
+
+</details>
+
+### 외형이 같으면 움직임도 같을까요?
+
+[같은 외피](assets/as02/revisions.json)에 금속 코어를 넣거나 위치를 옮겨 세 물체를 만들었습니다. Godot의 정면·상단·사선 세 시점에서 초기 RGB, FP32 깊이, 객체 ID의 차이는 모두 **0픽셀**이었습니다. 같은 지점에 같은 충격량을 가하자 150 ms 뒤 움직임이 갈렸습니다.
+
+| 변종 | 질량 | 질량중심 | 충격 후 회전각 | 별도 12° 경사면에서 250 ms 이동 |
+|---|---:|---|---:|---:|
+| A | 30 g | 중앙 | 19.22° | 0.0036 mm |
+| B | 100 g | 중앙 | 11.26° | 0.0033 mm |
+| C | 100 g | 편심 | 10.34° | 34.1205 mm |
+
+C의 편심을 유지하고 [접촉 계수](assets/as02/contacts.json)만 B와 같게 바꾸면 이동량은 0.0039 mm로 줄어듭니다. 반대로 B에 C의 접촉 계수를 적용하면 33.9335 mm 움직입니다. 이 결과는 합성 물성으로 진행한 시뮬레이션의 대조 실험입니다.
+
+<details>
+<summary>AS-02 다중 밀도 기준품을 빌드하고 결과를 재현하려면</summary>
+
+위 AS-01과 같은 도구 환경에서 실행합니다. 컴파일 후에는 별도의 USD 런타임이 필요하지 않습니다.
+
+~~~powershell
+$dest = "outputs/as02-$(Get-Date -Format yyyyMMdd-HHmmss)"
+foreach ($i in 1..2) {
+    .venv/Scripts/python.exe -m tools.as02.build "$dest/build$i"
+    if ($LASTEXITCODE) { throw "AS-02 build failed" }
+    $flags = @()
+    if ($i -eq 2) { $flags = @("--compare", "$dest/run1") }
+    .venv/Scripts/python.exe -m tools.as02.verify "$dest/build$i" "$dest/run$i" @flags
+    if ($LASTEXITCODE) { throw "AS-02 verification failed" }
+}
+~~~
+
+`run1/summary.json`에서 [해석해](tools/as02/reference.py) 대비 오차, 활성 접촉 기록과 센서 비교 결과를 확인할 수 있습니다. 각 실행 폴더의 JSONL은 매 틱의 원본이고 `sensors/`는 PNG와 FP32 NPY입니다. 선택적으로 Matplotlib과 맑은 고딕이 있는 환경에서 `python -m tools.as02.figure "$dest/run1" "$dest/comparison.png"`로 비교 그림을 만듭니다.
+
+</details>
+
+### OMX-F로 브래킷의 한쪽 벽을 잡으면 어떻게 될까요?
+
+<p align="center">
+  <img src="media/omx-grasp.gif" width="960" alt="OMX-F가 25g 블록, U자 브래킷의 양쪽 벽, 물성이 다른 세 상자를 잡는 여섯 실험을 같은 시각에 비교한 영상">
+  <br>
+  <sub>MuJoCo 물리 기록을 Godot에서 0.5배속으로 재생했습니다. Z는 상승량, Fn은 두 패드의 법선력 합입니다.</sub>
+</p>
+
+[파지 기준면](assets/grasp_frames.json)을 지정하면 물체 전체 폭 44 mm와 실제 잡는 벽의 폭 10 mm를 구분합니다. 두 벽을 각각 잡은 시뮬레이션에서 약 81 mm 들어 올렸고, 공중에서 손목에 대한 상대 회전은 4.23~4.32°였습니다. 저마찰 100 g 상자는 양쪽 패드가 닿았지만 들리지 않았습니다. [1 ms 접촉 기록](sdk/grasp_balance.py)으로 계산한 상향 지지력 상한은 리프트 구간에서 최대 0.385 N이었고 무게는 0.981 N이었습니다. 각 조건을 한 번씩 실행한 결과입니다.
+
+<details>
+<summary>AS-03A 실험과 접촉 모멘트 분해를 재현하려면</summary>
+
+위에서 만든 AS-01 패키지 폴더를 $u, AS-02의 A·B·C 상위 폴더를 $boxes에 지정합니다. 아래 명령은 25 g 블록과 U 양쪽 벽, A/B/C 각각의 4초를 독립 실행합니다.
+
+~~~powershell
+$dest = "outputs/as03a-$(Get-Date -Format yyyyMMdd-HHmmss)"
+.venv/Scripts/python.exe -m tools.as03.verify $u $boxes "$dest/run"
+if ($LASTEXITCODE) { throw "AS-03A verification failed" }
+.venv/Scripts/python.exe -m tools.as03.loads "$dest/run" "$dest/loads.json"
+# 선택 사항. Godot 4.8, FFmpeg, Windows 맑은 고딕과 Segoe UI, Consolas가 필요합니다.
+.venv/Scripts/python.exe -m tools.as03.demo "$dest/run" "$dest/video"
+~~~
+
+파이썬 SDK에서 U 벽면을 지정하는 최소 예시입니다. 실제 물체 반력은 접촉 좌표계에서 세계 좌표계로 변환해 기록합니다. GT는 정책 입력에 포함되지 않습니다.
+
+~~~python
+import sys
+from physics.omx import scene
+from sdk.manipulator import Manipulator, trajectory
+from sdk.grasp_balance import sample
+
+u = sys.argv[1]  # AS-01 패키지 폴더
+cfg = scene(package=u, grasp="positive_wall")
+cfg["omx"]["squeeze_rad"] = 0.008
+robot = Manipulator(cfg)
+for phase, q, grip in trajectory(robot):
+    if phase == "transport":
+        break
+    robot.command(q, grip)
+    robot.advance(lambda r: print(r.tick, sample(r, phase)["normal_N"]) if r.tick % 100 == 0 else None)
+~~~
+
+여기서 u는 AS-01 패키지 경로입니다. 이 예시는 100 ms마다 출력합니다. 검증 명령은 1 ms마다 전체 데이터를 저장합니다.
 
 </details>
 
@@ -837,6 +944,8 @@ DOFBOT Pro 원본과 변환 메시를 별도로 준비하는 실험입니다. �
 & $python -m pytest -q tests/test_build.py tests/test_capture.py tests/test_inventory.py
 & $python -m pytest -q
 ```
+
+**AS-03A 검증** · 기존 회귀 372개와 신규 테스트 16개가 모두 통과했습니다. 25g 블록의 기존 실험 23회에서 변경 전후 196,490틱의 운동·접촉 기록이 일치했습니다.
 
 **Phase B 검증** · Windows와 RTX 3070 8GB에서 아래 선택 시험과 로컬 에셋을 포함해 355개가 모두 통과했습니다. 건너뛴 시험은 없었고 Gymnasium이 행동 공간 정규화와 관측 범위에 관한 경고 3건을 출력했습니다.
 

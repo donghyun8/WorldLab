@@ -2,12 +2,15 @@
 import base64
 import numpy as np
 
-def raster(triangles, width, height, snap=True):
+def raster(triangles, width, height, snap=True, *, coverage_xy=None):
     # Camera at (.125, -.25, .75), +X forward. Input vertices in Godot world.
     z = -.125-triangles[:, :, 2]
     xy = np.stack((triangles[:, :, 0]-.25, .75-triangles[:, :, 1]), -1)
     xy = xy * height/z[...,None] + [width/2,height/2]
-    grid = np.rint(xy*256)/256 if snap else xy
+    # Optional separate screen positions for hardware coverage rules.
+    # Keep the unsnapped float64 projection for reciprocal-depth interpolation.
+    screen = xy if coverage_xy is None else coverage_xy.astype(float)
+    grid = np.rint(screen*256)/256 if snap else xy
     out = np.full((height,width), np.inf)
     low = np.maximum(np.ceil(grid.min(axis=1)-.5).astype(int),0)
     high = np.minimum(np.floor(grid.max(axis=1)-.5).astype(int)+1,[width,height])

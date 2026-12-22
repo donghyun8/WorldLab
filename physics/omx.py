@@ -16,16 +16,17 @@ LINKS = tuple("link"+str(i) for i in range(8))
 FINGERS = LINKS[-2:]
 
 
-def scene(product=usd_block.PRODUCT, source=usd_block.SOURCE):
+def scene(product=usd_block.PRODUCT, source=usd_block.SOURCE, *, package=None, grasp="center"):
     settings = json.loads((ROOT/"scenes/grasp.json").read_bytes())
     cfg = physical_scene(ROOT/"scenes"/settings.pop("base"))
     if ROOT / settings.pop("payload") != usd_block.PRODUCT:
         raise ValueError("unsupported P1-B prop")
-    data = usd_block.load(product, source)
-    prop = data["prop"]
-    cfg["usd_block"] = dict(source_hash=usd_block.digest(data["sources"]),
-                            default_friction=prop["friction"].copy())
-    prop["usd_contact"] = data["contact"]
+    if package is None:
+        data = usd_block.load(product, source)
+        prop = data["prop"]
+        cfg["usd_block"] = dict(source_hash=usd_block.digest(data["sources"]),
+                                default_friction=prop["friction"].copy())
+        prop["usd_contact"] = data["contact"]
     cfg.update(settings)
     p = cfg["omx"]
     tree = ET.parse(ASSETS/"omx.xml")
@@ -36,6 +37,12 @@ def scene(product=usd_block.PRODUCT, source=usd_block.SOURCE):
         mesh = link.find("geom[@group='2']").get("mesh")
         cfg["objects"].append(dict(id=name,asset="omx/"+mesh,shape="mesh",role="Interactive",
             color="ffffff",instance_id=300+i,articulated=True,semantic="omx_f"))
+    if package is not None:
+        from physics.grasp import register
+        register(cfg, package, grasp, target)
+        cfg["contact_policy"] = dict(roles=dict(cfg["contact_policy"]["roles"], Prop=cfg["rigid_payload"]["id"]),
+                                     id=(cfg["rigid_payload"]["policy"] or {"id":"AS01"})["id"])
+        return cfg
     q = p["yaw_rad"]
     obj = dict(id="block",shape="box",role="Interactive",instance_id=320,
                omega_local_rad_s=[0]*3,**prop)
@@ -58,7 +65,10 @@ def vector(element,key="pos"):
 
 
 def assemble(cfg, report=None):
-    root = ET.fromstring(mjcf(cfg))
+    world = cfg
+    if "rigid_payload" in cfg:
+        world = dict(cfg, objects=[o for o in cfg["objects"] if o["id"] != cfg["rigid_payload"]["id"]])
+    root = ET.fromstring(mjcf(world))
     p = cfg["omx"]
     src = ET.parse(ASSETS/"omx.xml")
     ET.SubElement(root,"compiler",angle="radian")
@@ -96,7 +106,12 @@ def assemble(cfg, report=None):
                 ET.SubElement(root.find("asset"),"mesh",name=key,scale=".001 .001 .001",
                               vertex=numbers(pts.ravel()))
                 ET.SubElement(link,"geom",**dict(geom.attrib,name=key,mesh=key))
-    if "usd_block" in cfg:
+    if "rigid_payload" in cfg:
+        from physics.grasp import mount
+        pairs = mount(root, cfg, FINGERS)
+        if report is not None:
+            report.extend(pairs)
+    elif "usd_block" in cfg:
         pairs = usd_block.contact_pairs(root, cfg)
         if report is not None:
             report.extend(pairs)

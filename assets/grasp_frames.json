@@ -1,0 +1,20 @@
+{
+  "e1da0ce49b0f497ae17614cae8752e2356efd22cc21a51e60d6ee1bcb1370c00": {
+    "name": "AS01-U",
+    "approach": "-Z",
+    "closing_axis": "Y",
+    "open_rad": 0.15,
+    "frames": {
+      "positive_wall": {"faces_y_m": [0.012, 0.022], "tcp_z_m": 0.024},
+      "negative_wall": {"faces_y_m": [-0.022, -0.012], "tcp_z_m": 0.024}
+    }
+  },
+  "97064d08a95658cc160677cd0add4ae22098db38b1a86e890bc03c207c7e4485": {
+    "name": "AS02-A4",
+    "approach": "-Z",
+    "closing_axis": "Y",
+    "frames": {
+      "center": {"faces_y_m": [-0.020, 0.020], "tcp_z_m": 0.0}
+    }
+  }
+}

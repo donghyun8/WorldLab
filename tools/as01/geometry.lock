@@ -1,0 +1,6 @@
+cadquery-ocp-novtk==7.8.1.1.post1
+coacd==1.0.14
+manifold3d==3.2.1
+numpy==2.2.6
+scipy==1.15.3
+trimesh==4.7.4

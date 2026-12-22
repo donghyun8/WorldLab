@@ -1,0 +1,13 @@
+{
+  "id": "as02-isotropic-v1",
+  "order": ["slide_1", "slide_2", "torsion_m", "roll_1_m", "roll_2_m"],
+  "targets": {"WorkSurface":"rubber_mat","GripperPad":"rubber_pad"},
+  "pairs": {
+    "polymer/rubber_mat": {"approximation": {"values":[0.8,0.8,0.0005,0.00008,0.00008],"source":"AS-02 synthetic 8x rolling floor work surface"}},
+    "polymer/rubber_pad": {"approximation": {"values":[0.8,0.8,0.0005,0.00008,0.00008],"source":"AS-02 synthetic 8x rolling floor pad"}},
+    "metal/rubber_mat": {"approximation": {"values":[0.6,0.6,0.0003,0.00003,0.00003],"source":"AS-02 exposed metal control only, unmeasured"}},
+    "metal/rubber_pad": {"approximation": {"values":[0.7,0.7,0.0004,0.00004,0.00004],"source":"AS-02 exposed metal control only, unmeasured"}},
+    "low_friction_coating/rubber_mat": {"override":{"relative_to":"polymer/rubber_mat","factor":0.125,"source":"AS-02 controlled low-friction work surface"}},
+    "low_friction_coating/rubber_pad": {"override":{"relative_to":"polymer/rubber_pad","factor":0.125,"source":"AS-02 controlled low-friction pad"}}
+  }
+}
