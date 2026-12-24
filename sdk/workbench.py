@@ -1,16 +1,17 @@
 """Integrated bench. Edits never step physics. Every run recompiles the saved form.
 
 EDIT_PAUSED owns a draft spec and a pose-only view of it. SIM_RUNNING owns one PickEnv
-opened from that spec, exactly as a Python user would open the saved file.
+opened from that spec, exactly as a Python user would open the saved file. PHYSICS
+lets a copy of the draft fall. Only an explicit command turns its end into a layout.
 """
 
 import re
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
-from functools import lru_cache
 from hashlib import sha256
-from math import atan2, cos, hypot, pi, radians, sin
+from math import asin, atan2, cos, degrees, radians, sin
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
@@ -23,24 +24,29 @@ from core.ipc import ROOT
 from physics import asset_registry as registry
 from physics.grasp import Grasp
 from physics.omx import LINKS, target
-from physics.scene_compile import compile_scene, policy
+from physics.scene_compile import policy
 from physics.scene_spec import MAX_OBJECTS, ROBOT, SCHEMA, WORKSPACE, canonical, fingerprint, load, order, save
 from physics.world import Part, Pose
 from robot_mode import Panel
 from sdk import bench_policy
-from sdk.manipulator import Manipulator, RobotSnapshot, home, pose
+from sdk.manipulator import RobotSnapshot, pose
 from sdk.paired_camera import ring_radii, ring_scene
 from sdk.scene_task import check_task, log_run
+from sdk.regrasp import plan, tilted
+from sdk.settle import OVERLAP_M, Fall, inside, mat, opened, parked, settle
 
-EDIT, RUN = "EDIT_PAUSED", "SIM_RUNNING"
+EDIT, RUN, FALL = "EDIT_PAUSED", "SIM_RUNNING", "PHYSICS"
 SCRIPT = "script"
 SCENES = ROOT / "workspace/scenes"
 EPISODES = ROOT / "workspace/scene_episodes"
 NAME = re.compile("[A-Za-z0-9_-]{1,40}")
-OVERLAP_M = 0.0005  # deeper contact than this is an overlap, not a resting object
 GAP_M = 0.0001  # a new object starts just above the mat
 HIGHEST_M = 0.25
-SETTLE = {"limit": 2000, "quiet": 200, "speed": 0.005, "spin": 0.05}  # ticks, m/s, rad/s
+NO_RECORD = "기록은 기본 방향에서만 할 수 있어요"
+LINES = 8  # the status box holds this many
+RESTING_M = 0.001  # an object this close to the mat stays on it while it is turned
+SAME_M = 1e-6  # a screen coordinate this close to the stored one is the stored one
+UNDO = 100
 
 
 def blank():
@@ -50,16 +56,11 @@ def blank():
     })
 
 
-@lru_cache(maxsize=1)
-def parked():
-    """Common start pose of every scene, used while there is no usable target."""
-    r = Manipulator()
-    q = r.ik(home(dict(r.p, home_radius_m=r.p["radius_m"]), r.grasp))
-    return np.r_[q, r.p["open_rad"]]
-
-
 REASONS = {
-    "must be upright": "대상이 기울어져 있어요",
+    "must be upright": "대상이 똑바로 서 있지 않아요",
+    "must lie still": "먼저 안착시켜 주세요",
+    "no vertical faces": "위에서 잡을 면이 없어요",
+    "no room for the fingers": "손가락 넣을 자리가 없어요",
     "must rest on the bench": "대상이 떠 있어요. 안착하세요",
     "unreachable": "팔이 닿지 않아요",
     "singular": "팔이 닿지 않아요",
@@ -86,23 +87,44 @@ def turned(quat, yaw):
     return (q / np.linalg.norm(q)).tolist()
 
 
+def spun(quat, axis, angle):
+    """Turn about a world direction first, then the stored orientation."""
+    v, w = np.array(quat[:3]), quat[3]
+    a, c = sin(angle / 2) * np.asarray(axis, dtype=float), cos(angle / 2)
+    q = np.r_[c * v + w * a + np.cross(a, v), c * w - a @ v]
+    return (q / np.linalg.norm(q)).tolist()
+
+
+def to_angles(quat):
+    """Roll, pitch, yaw in degrees for Rz(yaw) Ry(pitch) Rx(roll). Display and typing only."""
+    R = tf.rotation(quat)
+    pitch = asin(np.clip(-R[2, 0], -1, 1))
+    if abs(R[2, 0]) > 1 - 1e-9:  # roll and yaw share one axis here, all of it is shown as yaw
+        return [0.0, degrees(pitch), degrees(atan2(-R[0, 1], R[1, 1]))]
+    return [degrees(atan2(R[2, 1], R[2, 2])), degrees(pitch), degrees(atan2(R[1, 0], R[0, 0]))]
+
+
+def from_angles(roll, pitch, yaw):
+    quat = [0.0, 0.0, 0.0, 1.0]
+    for axis, angle in zip(np.eye(3), (roll, pitch, yaw)):
+        quat = spun(quat, axis, radians(angle))
+    return quat
+
+
 class Stage:
     """One compiled layout, shown at tick zero. Kinematics and contact detection only."""
 
     tick = 0
 
     def __init__(self, spec):
-        self.spec, self.problem, self.q = canonical(spec), "", parked()
-        self.robot = None  # the runnable task at tick zero, for comparisons only
+        self.spec, self.problem = canonical(spec), ""
         task = self.spec["task"]
-        try:
-            built = compile_scene(self.spec)
-        except ValueError as error:
-            if not task:
-                raise
-            # A raised or tilted target is a valid draft, only not a runnable task.
-            built = compile_scene(dict(self.spec, task=None))
-            self.problem = explain(error)
+        # The problem is the script's. A policy only needs the robot at tick zero.
+        built, self.robot, refused = opened(self.spec)
+        self.q = self.robot.desired if self.robot else parked()
+        self.fallen = tilted(self.spec)
+        if refused:
+            self.problem = explain(refused)
         self.built, self.model = built, built.model
         self.sha256 = fingerprint(self.spec)
         self.cfg = dict(built.cfg)
@@ -118,21 +140,26 @@ class Stage:
             self.obj = self.objects[task["target"]]
             self.grasp = Grasp(-min(v[2] for v in self.obj["vertices_m"]), 0.0)
             self.ring = float(ring_radii(self)[1])
-        if task and not self.problem:
-            try:
-                self.robot = Manipulator(compiled=built)
-                self.q = self.robot.desired
-            except ValueError as error:
-                self.problem = explain(error)
         joints = [self.model.body(n).jntadr[0] for n in LINKS[1:]]
         self.data.qpos[self.model.jnt_qposadr[joints]] = np.r_[self.q, -self.q[-1]]
         mj.mj_forward(self.model, self.data)
-        mat = next(o for o in self.cfg["objects"]
-                   if o["id"] == self.cfg["contact_policy"]["roles"]["WorkSurface"])
-        half = np.array(mat["size_m"]) / 2
-        self.low = np.array(mat["position_m"]) - half
-        self.high = np.array(mat["position_m"]) + half
+        self.low, self.high = mat(self.cfg)
         self.top = float(self.high[2])
+        self.origin = target(dict(self.p, radius_m=0.0), False, 0)[:2]  # first joint of the arm
+        self.poses = {r["id"]: self.numbers(r["root_pose"], r["id"]) for r in self.spec["instances"]}
+        if task:
+            self.poses["goal"] = self.numbers(task["goal_pose"])
+
+    def lowest(self, name, row):
+        """Height of the lowest vertex above the mat for any pose of this object."""
+        v = np.array(self.objects[name]["vertices_m"])
+        return float((v @ tf.rotation(row["quat_xyzw"])[2]).min() + row["position_m"][2] - self.top)
+
+    def numbers(self, row, name=None):
+        """X and Y from the arm base, gap to the mat in mm, then roll, pitch, yaw."""
+        xy = (np.array(row["position_m"][:2]) - self.origin) * 1000
+        gap = self.lowest(name, row) * 1000 if name else 0.0
+        return [*xy.tolist(), gap, *to_angles(row["quat_xyzw"])]
 
     def owner(self, geom):
         body = self.model.geom_bodyid[geom]
@@ -144,11 +171,7 @@ class Stage:
 
     def check_bounds(self):
         for name in self.names:
-            v = self.corners(name)
-            if (v[:, :2] < self.low[:2]).any() or (v[:, :2] > self.high[:2]).any():
-                raise ValueError(f"{name}: 작업대 밖이에요")
-            if v[:, 2].min() < self.top - OVERLAP_M:
-                raise ValueError(f"{name}: 작업대 아래로 들어가요")
+            inside(name, self.corners(name), self.low, self.high)
         task = self.spec["task"]
         if task:
             xy = np.array(task["goal_pose"]["position_m"][:2])
@@ -219,48 +242,6 @@ class Playback:
         return self.observe(camera).preview
 
 
-def settle(spec):
-    """Let everything fall on an isolated state. Poses come back only from a quiet scene."""
-    stage = Stage(spec)
-    m, d, names = stage.model, stage.data, stage.names
-    if not names:
-        raise ValueError("작업대가 비어 있어요")
-    dofs = np.array([m.joint(n).dofadr[0] + np.arange(6) for n in names])
-    arm = m.jnt_dofadr[[m.body(n).jntadr[0] for n in LINKS[1:6]]]
-    free = {m.body(n).id for n in names}
-    links = {m.body(n).id for n in LINKS}
-    quiet = 0
-    for tick in range(1, SETTLE["limit"] + 1):
-        if tick % 10 == 1:  # same gravity compensated hold as Manipulator.advance
-            u = stage.q.copy()
-            u[:5] += d.qfrc_bias[arm] / m.actuator_gainprm[:5, 0]
-            d.ctrl[:] = np.clip(u, *m.actuator_ctrlrange.T)
-        mj.mj_step(m, d)
-        for pair in m.geom_bodyid[d.contact.geom]:
-            if free.intersection(pair) and links.intersection(pair):
-                raise ValueError("떨어지는 물체가 로봇에 닿아요")
-        v = d.qvel[dofs]
-        still = (np.linalg.norm(v[:, :3], axis=1).max() <= SETTLE["speed"]
-                 and np.linalg.norm(v[:, 3:], axis=1).max() <= SETTLE["spin"])
-        quiet = quiet + 1 if still else 0
-        if quiet >= SETTLE["quiet"]:
-            break
-    else:
-        raise ValueError("2초 안에 멈추지 않았어요")
-    if any(d.warning.number):
-        raise ValueError("물리 계산 경고가 있어요")
-    mj.mj_forward(m, d)
-    stage.check_bounds()
-    spec = deepcopy(stage.spec)
-    for row in spec["instances"]:
-        q = np.array(tf.from_mj_quat(d.body(row["id"]).xquat))
-        row["root_pose"] = {
-            "position_m": d.body(row["id"]).xpos.tolist(),
-            "quat_xyzw": (q / np.linalg.norm(q)).tolist(),
-        }
-    return spec, tick
-
-
 class Workbench(Panel):
     def __init__(self, scenes=SCENES, episodes=EPISODES):
         self.folder, self.episodes = Path(scenes), Path(episodes)
@@ -271,12 +252,14 @@ class Workbench(Panel):
         self.notice = "물체를 추가하거나 저장한 장면을 여세요"
         self.state, self.paused = EDIT, True
         self.env = self.expert = self.run = None
+        self.fall = None  # a copy of the layout under gravity
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbench")
         self.pending = None  # ("check" | "load" | "record", future)
         self.cancelled = False
         self.timing = {}
         self.rebuild = False
         self.stage = None
+        self.past, self.future = deque(maxlen=UNDO), []  # (layout, selection)
         self.controller, self.models = SCRIPT, {}
         self.policy = self.loaded = self.drive = None  # adapter, its package, current episode
         self.claim, self.claimed = (lambda on: None), False  # Studio lends the GPU
@@ -354,17 +337,29 @@ class Workbench(Panel):
         package = self.package()
         self.domain = package and bench_policy.envelope(package)
         self.current = None
-        if package and self.stage.robot:
-            self.current = bench_policy.inspect(self.domain, self.stage.robot, self.stage.scene(), self.light)
+        # During a run, what the policy really started from. That may be a fallen form of the layout.
+        robot = self.env.r if self.drive and self.env else self.stage.robot
+        if package and robot:
+            self.current = bench_policy.inspect(self.domain, robot, self.stage.scene(), self.light)
 
     def lighting(self, energy, color):
         self.light = (energy, color)
         self.compare()
 
+    def runnable(self):
+        """A policy starts anywhere. The script needs a side it can reach and hold."""
+        ready = self.stage.robot if self.package() else self.stage.robot and not self.stage.problem
+        return self.editable() and bool(self.spec["task"]) and bool(ready)
+
+    def ood(self):
+        """Outside the trained conditions as far as the package records them. None for the script."""
+        now = self.current
+        return bool(now["differences"] or now["status"] in ("outside", "unsupported")) if now else None
+
     def transferable(self):
         """The layout can go to the robot desk, also straight after a finished run."""
         ready = self.editable() or self.finished()
-        return ready and bool(self.spec["task"]) and not self.stage.problem
+        return ready and bool(self.spec["task"]) and not self.stage.problem and not self.stage.fallen
 
     def hud(self, key=""):
         spec, task = self.spec, self.spec["task"]
@@ -372,23 +367,32 @@ class Workbench(Panel):
         checking = self.busy and self.pending[0] in ("check", "load")
         step = self.r.tick
         rows = {r["id"]: r for r in spec["instances"]}
+
+        def axes(row):
+            return (tf.B @ tf.rotation(row["quat_xyzw"])).T.tolist()
+
         lines = [f"장면    {self.file or '저장 전'}{'  *' if self.dirty() else ''}",
                  f"물체    {len(rows)} / {MAX_OBJECTS}"]
         if task:
-            lines.append(f"대상    {task['target']}   {rows[task['target']]['asset']['id']}   ·   {task['grasp']}")
+            held = self.held()
+            where = task["grasp"] if not held or held["wall"] == task["grasp"] else f"다른 면 {held['width_m'] * 1000:.0f} mm"
+            lines.append(f"대상    {task['target']}   {rows[task['target']]['asset']['id']}   ·   {where}")
         else:
             lines.append("대상    없음")
         if self.stage.problem:
-            lines.append("실행 불가   " + self.stage.problem[:34])
+            only = self.package() and self.stage.robot
+            lines.append(("스크립트 불가   " if only else "실행 불가   ") + self.stage.problem[:30])
         if self.run and self.run.get("report"):
             row = self.run["report"]
             if not self.run["reason"]:
                 lines.append("결과    진행 중")
-            lines.append(f"방향 오차  {np.degrees(row['final_yaw_err']):+.1f}°   옆 물체 이동 {row['neighbor_shift_m'] * 1000:.1f} mm")
-        for name, result in list(self.results.items())[-3:]:
-            lines.append(f"{name}    {result}")
+            yaw = row["final_yaw_err"]
+            lines.append(("넘어진 시작" if yaw is None else f"방향 오차  {np.degrees(yaw):+.1f}°")
+                         + f"   옆 물체 이동 {row['neighbor_shift_m'] * 1000:.1f} mm")
+        for name, result in list(self.results.items())[-min(3, LINES - len(lines)):]:
+            lines.append(f"{name[:18]}    {result}")
         mode = "REC" if recording else ("CHECKING" if checking else self.state)
-        if self.state == RUN and self.paused and not recording:
+        if self.state != EDIT and self.paused and not recording:
             mode += "  ·  PAUSED"
         return dict(
             detail="\n".join(lines), state=f"{mode}    /    {step / 1000:.2f} s", message=self.notice,
@@ -397,9 +401,12 @@ class Workbench(Panel):
                 bench=True, episode=self.uid, active="", main_camera=self.main_camera,
                 inset_camera=self.camera, state=self.state, editable=self.editable(),
                 recording=recording, checking=checking,
-                runnable=self.editable() and bool(task) and not self.stage.problem,
+                runnable=self.runnable(), falling=self.state == FALL, preroll=bool(self.fall and self.drive),
+                keepable=self.keepable(), fallen=self.stage.fallen, ood=self.ood(),
                 transferable=self.transferable(), retry=self.finished(),
-                recordable=self.editable() and bool(task) and not self.stage.problem and self.controller == SCRIPT,
+                recordable=self.editable() and bool(task) and not self.stage.problem and not self.stage.fallen
+                and self.controller == SCRIPT,
+                record_note=NO_RECORD if self.stage.fallen else "",
                 controllers=[[SCRIPT, "스크립트   정답 위치 사용"], *([k, text] for k, (_, text) in self.models.items())],
                 controller=self.controller, domain=self.current,
                 views={n: self.r.camera_pose(n).godot(engine_camera=True) for n in ("preview", "wrist")},
@@ -412,12 +419,37 @@ class Workbench(Panel):
                 objects=[
                     dict(id=n, asset=rows[n]["asset"]["id"], target=bool(task) and n == task["target"],
                          at=tf.world_to_godot(rows[n]["root_pose"]["position_m"]).tolist(),
-                         radius=self.stage.radii[n])
+                         radius=self.stage.radii[n], axes=axes(rows[n]["root_pose"]), pose=self.stage.poses[n])
                     for n in self.stage.names
                 ],
                 goal=tf.world_to_godot(task["goal_pose"]["position_m"]).tolist() if task else None,
+                goal_axes=axes(task["goal_pose"]) if task else None, goal_pose=self.stage.poses.get("goal"),
+                grip=self.grip(), undo=bool(self.past), redo=bool(self.future),
                 ring=self.stage.ring if task else 0.0, table=self.stage.top, full=len(rows) >= MAX_OBJECTS,
             ),
+        )
+
+    def held(self):
+        """The grip found for a target on another side, None for the registered one."""
+        robot = self.stage.robot
+        return robot and robot.cfg["world"].get("start", {}).get("grip")
+
+    def grip(self):
+        """Where the script closes on the target: which choice, out of how many, and both faces."""
+        task = self.spec["task"]
+        if not task:
+            return None
+        row = self.row(self.spec, task["target"])
+        frames = self.asset(row)["grasp_frames"]
+        frame, R = frames[task["grasp"]], tf.rotation(row["root_pose"]["quat_xyzw"])
+        ends = [R @ [0.0, y, frame["tcp_z_m"]] for y in frame["faces_y_m"]]
+        if held := self.held():
+            yaw, half = self.stage.robot.object_yaw[0], held["width_m"] / 2
+            ends = [R @ held["point_m"] + s * half * np.array([-sin(yaw), cos(yaw), 0.0]) for s in (-1, 1)]
+        return dict(
+            index=list(frames).index(task["grasp"]) + 1, count=len(frames),
+            shown=bool(held) or (len(frames) > 1 and not self.stage.fallen),
+            faces=[tf.world_to_godot(row["root_pose"]["position_m"] + e).tolist() for e in ends],
         )
 
     def files(self):
@@ -449,14 +481,20 @@ class Workbench(Panel):
                 self.main_camera = other(self.main_camera)
         elif name == "cancel" or name == "reset" and self.busy:
             self.cancelled = True
-        elif name == "pause" and self.state == RUN and not self.busy:
-            if not self.env.done:
+        elif name == "pause" and self.state != EDIT and not self.busy:
+            if not (self.fall.done if self.fall else self.env.done):
                 self.paused = not self.paused
-        elif name == "step" and self.state == RUN and not self.busy:
+        elif name == "step" and self.state != EDIT and not self.busy:
             if self.paused:
                 self.advance()
-        elif name == "reset" and self.state == RUN and not self.busy:
+        elif name == "reset" and self.state != EDIT and not self.busy:
             self.stop()
+        elif self.state == FALL and name in ("play", "settle"):
+            self.stop() if name == "play" else self.keep()
+        elif name == "play":
+            if not self.editable():
+                raise ValueError("편집 상태에서만 재생할 수 있어요. R로 정지하세요")
+            self.drop_in(Fall(self.spec))
         elif name == "retry" and self.finished():
             self.stop()
             self.request_run(False)
@@ -466,12 +504,13 @@ class Workbench(Panel):
             self.request_run(name == "record")
         elif name in EDITS:
             if not self.editable():
-                raise ValueError("실행 중에는 편집할 수 없어요. R로 정지하세요")
+                raise ValueError("물리 재생 중에는 편집할 수 없어요. 원래대로를 누르세요" if self.state == FALL
+                                 else "실행 중에는 편집할 수 없어요. R로 정지하세요")
             EDITS[name](self, *args)
         elif name in ("reset", "step", "pause", "record", "retry"):
             pass  # nothing to stop or advance in this state
         else:
-            self.notice = "편집: 드래그   /   실행: Space"
+            self.notice = "편집: 핸들 드래그   /   실행: Space"
 
     def edit(self, change, notice):
         """Build and check a copy. Only a valid layout replaces the current one."""
@@ -479,10 +518,29 @@ class Workbench(Panel):
         spec = deepcopy(self.spec)
         change(spec)
         stage = Stage(spec).check()
+        self.past.append((self.spec, self.selected))
+        self.future.clear()
         self.show(stage)
         self.run = None
         self.timing["edit_ms"] = (perf_counter() - start) * 1000
         self.notice = notice
+
+    def travel(self, back, ahead, notice):
+        if not back:
+            raise ValueError(f"{notice} 편집이 없어요")
+        spec, selected = back[-1]
+        stage = Stage(spec)
+        ahead.append((self.spec, self.selected))
+        back.pop()
+        self.selected, self.run = selected, None
+        self.show(stage)
+        self.notice = f"{notice}   /   {len(back)}번 더 가능"
+
+    def undo(self):
+        self.travel(self.past, self.future, "되돌리기")
+
+    def redo(self):
+        self.travel(self.future, self.past, "다시 하기")
 
     def row(self, spec, name=None):
         name = name or self.selected
@@ -496,7 +554,7 @@ class Workbench(Panel):
 
     def free_spots(self, reach):
         """Polar slots in front of the arm that keep a finger width from everything else."""
-        origin = target(dict(self.stage.p, radius_m=0.0), False, 0)[:2]
+        origin = self.stage.origin
         taken = [(np.array(r["root_pose"]["position_m"][:2]), self.stage.radii[r["id"]])
                  for r in self.spec["instances"]]
         task = self.spec["task"]
@@ -535,6 +593,7 @@ class Workbench(Panel):
         if not self.spec["task"] and asset["grasp_frames"]:
             try:
                 self.target()
+                self.past.pop()  # one undo takes back the object and its goal together
             except ValueError:
                 pass  # no room for a goal yet, the object itself stays
 
@@ -571,6 +630,8 @@ class Workbench(Panel):
             if not spec["task"]:
                 raise ValueError("작업 대상이 없어요")
             return spec["task"]["goal_pose"]
+        if not name:
+            raise ValueError("먼저 물체를 고르세요")
         return self.row(spec, name)["root_pose"]
 
     def turn(self, degrees):
@@ -583,6 +644,85 @@ class Workbench(Panel):
             row["quat_xyzw"] = turned(row["quat_xyzw"], radians(degrees))
 
         self.edit(change, f"{name}   {degrees:+g}° 회전")
+
+    def place(self, name, xyz):
+        """Free move from a handle. A height below the mat becomes the mat."""
+        xyz = np.asarray(xyz, dtype=float)
+        if xyz.shape != (3,) or not np.isfinite(xyz).all():
+            raise ValueError("잘못된 위치예요")
+        new = tf.godot_to_world(xyz)
+
+        def change(spec):
+            row = self.where(spec, name)
+            at = row["position_m"]
+            for i in range(2 if name == "goal" else 3):
+                if abs(new[i] - at[i]) > SAME_M:
+                    at[i] = float(new[i])
+                    if i == 2:
+                        self.above(name, row)
+
+        self.edit(change, f"{name} 이동")
+        self.selected = name
+
+    def above(self, name, row):
+        """Keep a changed height between the mat and the ceiling of the bench."""
+        row["position_m"][2] += max(0.0, GAP_M - self.stage.lowest(name, row))
+        if row["position_m"][2] > self.stage.top + HIGHEST_M:
+            raise ValueError(f"높이는 {HIGHEST_M * 1000:.0f} mm까지예요")
+
+    def rest(self, name, row):
+        """After a tilt. What stood on the mat still does, and nothing goes through it."""
+        gap = self.stage.lowest(name, row)
+        if gap < GAP_M or self.stage.poses[name][2] <= RESTING_M * 1000:
+            row["position_m"][2] += GAP_M - gap
+
+    def spin(self, name, axis, degrees, local=False):
+        """Turn about one world or object axis through the object's origin."""
+        if type(degrees) not in (int, float) or not abs(degrees) <= 360 or axis not in (0, 1, 2):
+            raise ValueError("잘못된 회전이에요")
+        if name == "goal" and axis != 2:
+            raise ValueError("목표는 Z축으로만 돌릴 수 있어요")
+
+        def change(spec):
+            row = self.where(spec, name)
+            quat = row["quat_xyzw"]
+            if axis == 2 and (not local or name == "goal"):
+                row["quat_xyzw"] = turned(quat, radians(degrees))
+                return
+            way = tf.rotation(quat)[:, axis] if local else np.eye(3)[axis]
+            row["quat_xyzw"] = spun(quat, way, radians(degrees))
+            self.rest(name, row)
+
+        self.edit(change, f"{name}   {'XYZ'[axis]} {degrees:+.1f}° 회전")
+        self.selected = name
+
+    def field(self, name, index, value):
+        """One typed number: X, Y, gap to the mat in mm, or roll, pitch, yaw in degrees."""
+        if type(value) not in (int, float) or not np.isfinite(value) or index not in range(6):
+            raise ValueError("숫자를 넣으세요")
+        if index > 2 and abs(value) > 360:
+            raise ValueError("각도는 -360에서 360까지예요")
+        if name == "goal" and index in (2, 3, 4):
+            raise ValueError("목표는 X, Y, Yaw만 바꿀 수 있어요")
+        now = self.stage.poses.get(name)
+
+        def change(spec):
+            row = self.where(spec, name)
+            if index < 2:
+                row["position_m"][index] = float(self.stage.origin[index] + value / 1000)
+            elif index == 2:
+                row["position_m"][2] += (value - now[2]) / 1000
+                self.above(name, row)
+            elif index == 5:
+                row["quat_xyzw"] = turned(row["quat_xyzw"], radians(value - now[5]))
+            else:
+                angles = now[3:]
+                angles[index - 3] = value
+                row["quat_xyzw"] = from_angles(*angles)
+                self.rest(name, row)
+
+        self.edit(change, f"{name}   {('X', 'Y', '높이', 'Roll', 'Pitch', 'Yaw')[index]} {value:g}")
+        self.selected = name
 
     def lift(self, mm):
         if type(mm) not in (int, float) or not np.isfinite(mm):
@@ -636,14 +776,21 @@ class Workbench(Panel):
 
     def new(self):
         self.show(Stage(blank()))
+        self.forget()
         self.file, self.saved, self.run = "", None, None
         self.notice = "새 장면"
+
+    def forget(self):
+        """Undo never crosses from one file into another."""
+        self.past.clear()
+        self.future.clear()
 
     def open(self, name):
         if not isinstance(name, str) or name not in self.files():
             raise ValueError("저장된 장면을 고르세요")
         stage = Stage(load(self.folder / (name + ".json"))).check()
         self.show(stage)
+        self.forget()
         self.file, self.saved, self.run = name, stage.sha256, None
         self.notice = f"{name} 불러옴   /   {self.saved[:12]}"
 
@@ -660,6 +807,48 @@ class Workbench(Panel):
         self.saved = save(self.spec, self.folder / (name + ".json"))
         self.file, self.listing = name, self.files()
         self.notice = f"{name} 저장   /   {self.saved[:12]}"
+
+    # Physics preview -------------------------------------------------------------
+
+    def drop_in(self, fall, drive=None):
+        """Show gravity on a copy. The stage, history and file stay as they are."""
+        self.fall, self.drive, self.run = fall, drive, None
+        self.fresh(fall)
+        self.state, self.paused = FALL, False
+        self.notice = ("정책 시작 전에 물체를 떨어뜨려요   /   R 취소" if drive
+                       else "물리 재생   /   로봇은 시작 자세로 멈춰 있어요")
+
+    def follow(self, ticks):
+        """Move the preview by simulation ticks. Its end never depends on their size."""
+        if self.state != FALL or self.fall.done:
+            return
+        fall = self.fall
+        fall.advance(ticks)
+        if not fall.done:
+            return
+        if self.drive and not fall.problem:
+            drive, self.fall, self.drive = self.drive, None, None
+            self.start(drive)
+            return
+        self.paused = True
+        if fall.problem:
+            if self.drive:
+                self.stop()
+            self.notice = fall.problem + "   /   원래 배치는 그대로예요"
+        else:
+            self.notice = f"{fall.tick / 1000:.2f}초 만에 멈춤   /   이 자세로 배치하거나 원래대로 돌아가세요"
+
+    def keepable(self):
+        return self.state == FALL and not self.drive and self.fall.done and not self.fall.problem
+
+    def keep(self):
+        """The resting poses become the layout, as one edit that can be undone."""
+        fall = self.fall
+        if not self.keepable():
+            raise ValueError(fall.problem or "아직 움직이고 있어요")
+        spec = fall.result()
+        self.edit(lambda new: new.update(instances=spec["instances"]), f"안착 완료   /   {fall.tick} ms 만에 정지")
+        self.fall, self.state = None, EDIT
 
     # Runs -----------------------------------------------------------------------
 
@@ -702,11 +891,13 @@ class Workbench(Panel):
     def request_run(self, record):
         if not self.spec["task"]:
             raise ValueError("먼저 작업 대상을 고르세요")
-        if self.stage.problem:
-            raise ValueError("실행 불가: " + self.stage.problem)
         package = self.package()
+        if self.stage.problem and not (package and self.stage.robot):
+            raise ValueError("실행 불가: " + self.stage.problem)
         if package and record:
             raise ValueError("기록은 스크립트로만 할 수 있어요. 조종을 스크립트로 바꾸세요")
+        if record and self.stage.fallen:
+            raise ValueError(NO_RECORD)
         if package:
             try:
                 self.claim(True)
@@ -718,12 +909,12 @@ class Workbench(Panel):
         self.started = perf_counter()
         self.timing = {k: v for k, v in self.timing.items() if k in ("edit_ms", "settle_ms")}
         if package:
-            self.notice = f"경로를 확인하고 모델을 준비하고 있어요   /   {self.label()}"
+            self.notice = f"시작 자세를 확인하고 모델을 준비하고 있어요   /   {self.label()}"
             self.pending = ("load", self.pool.submit(
-                bench_policy.prepare, deepcopy(self.spec), package, self.revision + 1, self.policy))
+                bench_policy.Drive, package, deepcopy(self.spec), self.revision + 1, self.policy))
             return
         self.notice = "전체 경로와 충돌을 확인하고 있어요"
-        self.pending = ("check", self.pool.submit(check_task, deepcopy(self.spec)))
+        self.pending = ("check", self.pool.submit(plan if self.stage.fallen else check_task, deepcopy(self.spec)))
 
     def poll(self):
         """Collect finished background work. Called between committed frames only."""
@@ -739,6 +930,8 @@ class Workbench(Panel):
                 if self.cancelled:
                     result.close()
                     self.notice = "실행을 취소했어요"
+                elif result.env.preroll:
+                    self.drop_in(Fall(self.spec), result)
                 else:
                     self.start(result)
             elif kind == "check":
@@ -756,7 +949,7 @@ class Workbench(Panel):
             self.notice = "기록을 취소했어요"
         except Exception as error:  # noqa: BLE001 - the window outlives any failed run
             print("Workbench run failed", repr(error), flush=True)
-            if self.state == RUN or self.drive:
+            if self.state != EDIT or self.drive:
                 self.stop()
             self.release()
             self.notice = "실행 불가: " + explain(error)[:90]
@@ -770,13 +963,14 @@ class Workbench(Panel):
             env = drive.env
             self.expert = self.drive = drive
         else:
-            env = PickEnv(scene=self.spec)
+            env = PickEnv(scene=self.spec, regrasp=self.stage.fallen)
             env.reset(seed=0)
             self.timing["compile_ms"] = (perf_counter() - start) * 1000
             env.task.keep_contacts = False
             self.expert = Expert(env)
         self.timing["start_ms"] = (perf_counter() - start) * 1000
         self.env = env
+        self.compare()
         world = env.r.cfg["world"]
         self.motion = sha256()
         self.run = {
@@ -793,11 +987,20 @@ class Workbench(Panel):
     def log(self, event):
         now = self.current or {}
         extra = dict(domain=now["status"], differences=now["differences"]) if now else {}
+        begun = self.env.r.cfg["world"].get("start") if self.env else None
+        extra.update(
+            ood=self.ood(), start="standing" if not begun else ("fallen" if begun["fallen"] else "raised"),
+            script_refusal=self.stage.problem or None, layout_sha256=self.stage.sha256,
+            preroll_ticks=self.env.preroll if self.env else 0, grip=begun and begun.get("grip"),
+        )
         log_run(event=event, controller=self.controller, episode=self.uid, asset_mismatch=now.get("asset"),
                 **extra, file=self.file, timing_ms=self.timing, **{k: v for k, v in self.run.items() if v is not None})
 
     def advance(self, _n=1):
         """One 20 Hz boundary, the same calls a Python loop makes."""
+        if self.state == FALL:
+            self.follow(50)
+            return
         if self.env is None or self.env.done:
             return
         try:
@@ -868,7 +1071,7 @@ class Workbench(Panel):
             self.drive.close()
         elif self.env:
             self.env.close()
-        self.env = self.expert = self.drive = None
+        self.env = self.expert = self.drive = self.fall = None
         self.state, self.paused = EDIT, True
         self.show(self.stage)
         self.notice = "편집 상태   /   실행 전 배치"
@@ -877,7 +1080,7 @@ class Workbench(Panel):
         """Another room opens. A script run waits here, a policy run ends and frees the GPU."""
         self.paused = True
         self.abandon()
-        if self.drive:
+        if self.drive or self.fall:
             self.stop()
         self.release()
 
@@ -896,5 +1099,7 @@ EDITS = {
     "add": Workbench.add, "delete": Workbench.delete, "select": Workbench.select,
     "move": Workbench.move, "turn": Workbench.turn, "lift": Workbench.lift,
     "target": Workbench.target, "grasp": Workbench.next_grasp, "settle": Workbench.drop,
+    "place": Workbench.place, "spin": Workbench.spin, "field": Workbench.field,
+    "undo": Workbench.undo, "redo": Workbench.redo,
     "new": Workbench.new, "open": Workbench.open, "save": Workbench.save,
 }

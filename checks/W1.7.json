@@ -1,0 +1,12 @@
+{
+ "tests": [
+  "test_w17",
+  "test_w12",
+  "test_w13",
+  "test_w14",
+  "test_w15",
+  "test_w16",
+  "test_episodes"
+ ],
+ "commands": []
+}

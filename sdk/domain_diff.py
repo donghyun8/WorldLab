@@ -61,6 +61,8 @@ def describe(robot):
         # Every trained layout pointed the object at the robot. Half a turn looks the same.
         off = robot.object_yaw[0] + robot.p["yaw_rad"]
         out["orientation"] = "radial" if abs(sin(off)) <= sin(radians(1)) else "rotated"
+        if world.get("start", {}).get("fallen"):
+            out["orientation"] = "fallen"
     pairs = {}
     for a, b, friction in zip(m.pair_geom1, m.pair_geom2, m.pair_friction, strict=True):
         owners = [m.body(m.geom_bodyid[g]).name for g in (a, b)]

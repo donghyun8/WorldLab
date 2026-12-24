@@ -27,6 +27,10 @@ INPUT = """
                     desk.control.item_selected.emit(i)
         elif cmd[0]=="model":
             desk.send(["model",cmd[1]])
+        elif cmd[0]=="write":
+            # Any text, to prove that the overflow check itself works.
+            (finder.status if cmd[1]=="status" else desk.get(cmd[1])).text = cmd[2]
+            studio.set_meta("measured",overflow(desk,finder))
         elif cmd[0]=="menu":
             studio.toggle()
             studio.choose(cmd[1])
@@ -34,10 +38,62 @@ INPUT = """
             var key = InputEventKey.new()
             key.set_meta("studio_test",true)
             key.keycode = OS.find_keycode_from_string(cmd[1])
+            key.ctrl_pressed = cmd.size() > 2 and cmd[2]=="ctrl"
             key.pressed = true
             get_viewport().push_input(key,true)
         elif cmd[0]=="photo":
             get_viewport().get_texture().get_image().save_png(cmd[1])
+        elif cmd[0]=="type":
+            desk.fields[cmd[1]].grab_focus()
+            for c in cmd[2]:
+                var key = InputEventKey.new()
+                key.set_meta("studio_test",true)
+                key.unicode = c.unicode_at(0)
+                key.keycode = OS.find_keycode_from_string(c.to_upper())
+                key.pressed = true
+                get_viewport().push_input(key,true)
+        elif cmd[0]=="grab":
+            # Press a handle where it can really be picked, then pull it by an exact world amount.
+            var at: Vector3 = desk.spot(desk.data.selected)
+            var way: Array = desk.axes(desk.data.selected)
+            var i := int(cmd[1].right(1))
+            var size: float = desk.reach(at)
+            var u: Vector3 = way[(i+1)%3]
+            var v: Vector3 = way[(i+2)%3]
+            var tries := []
+            for n in 72:
+                var f := n/72.0
+                if cmd[1].begins_with("axis"):
+                    tries.append([at+way[i]*size*(0.25+0.7*f),at+way[i]*(size*(0.25+0.7*f)+cmd[2][0])])
+                elif cmd[1].begins_with("plane"):
+                    var c: Vector3 = at+(u*desk.side(u,at)+v*desk.side(v,at))*size*(0.31+0.23*f)
+                    tries.append([c,c+u*cmd[2][0]+v*cmd[2][1]])
+                else:
+                    var spoke: Vector3 = (u*cos(TAU*f)+v*sin(TAU*f))*size*desk.RING
+                    tries.append([at+spoke,at+spoke.rotated(way[i],deg_to_rad(cmd[2][0]))])
+            for pair in tries:
+                var a: Vector2 = desk.eye.unproject_position(pair[0])
+                if desk.pick(a)==cmd[1]:
+                    var b: Vector2 = desk.eye.unproject_position(pair[1])
+                    studio.set_meta("held",[b,cmd[3]])
+                    for step in [["motion",a],["down",a],["motion",b]]:
+                        var event = InputEventMouseMotion.new() if step[0]=="motion" else InputEventMouseButton.new()
+                        if step[0]=="down":
+                            event.button_index = MOUSE_BUTTON_LEFT
+                            event.pressed = true
+                        event.ctrl_pressed = cmd[3]
+                        event.set_meta("studio_test",true)
+                        event.position = step[1]
+                        get_viewport().push_input(event,true)
+                    break
+        elif cmd[0]=="release":
+            var event = InputEventMouseButton.new()
+            event.button_index = cmd[1]
+            event.pressed = cmd[1]==MOUSE_BUTTON_RIGHT
+            event.position = studio.get_meta("held")[0]
+            event.ctrl_pressed = studio.get_meta("held")[1]
+            event.set_meta("studio_test",true)
+            get_viewport().push_input(event,true)
         elif cmd[0]=="drag":
             var a: Vector2 = desk.eye.unproject_position(desk.spot(cmd[1]))
             var to := vec(cmd[2])
@@ -61,7 +117,34 @@ READBACK = """
             ack.controls.probe = {"world":str(get_instance_id()),"disabled":off,"notice":finder.footer.text,
                 "objects":d.data.objects.size(),"assets":range(d.assets.item_count).map(func(i): return d.assets.get_item_text(i)),"facts":d.facts.text,"guide":d.guide.text,"status":d.status_line.text,"difference":d.difference.text,
                 "controllers":range(d.control.item_count).map(func(i): return d.control.get_item_metadata(i)),"controller":d.control.get_item_metadata(d.control.selected),"chosen":d.chosen.text,
+                "fields":d.fields.map(func(f): return f.text),"tool":d.tool,"local":d.local,"holding":d.grip if d.drag!="" else "","turning":d.start.get("turn",0.0),
+                "handles":d.handles(d.data.selected) if d.data.selected!="" else [],"ghost":xyz(d.preview.global_position) if d.preview.visible else null,
+                "tight":overflow(d,finder),"measured":studio.get_meta("measured",[]),"labels":{"play":d.buttons.play.text,"settle":d.buttons.settle.text,"run":d.buttons.run.text},
+                "choice":d.buttons.grasp.text if d.buttons.grasp.visible else "",
+                "sees_ghost":get_tree().root.find_children("*","Camera3D",true,false).filter(func(c): return c.cull_mask & d.GHOST_LAYER).size(),
                 "ring":xyz(nodes.placement_ring.global_position) if nodes.has("placement_ring") else null}
+"""
+# Texts that would leave their panel, measured with the real font.
+OVERFLOW = """
+
+func overflow(d, finder) -> Array:
+    var out := []
+    for panel in d.panels:
+        for node in panel.get_children():
+            var need: Vector2 = node.get_minimum_size()
+            if node is Label and (node.position.x+need.x > panel.size.x-6 or node.position.y+need.y > panel.size.y):
+                out.append(node.text)
+            elif node is Button and not node is OptionButton and node.visible and need.x > d.buttons.values().filter(func(b): return b == node)[0].size.x+0.5:
+                out.append(node.text)
+    # The status box is 423 x 316 and the message line ends with the bottom panel.
+    var need: Vector2 = finder.detail.get_minimum_size()
+    if finder.detail.global_position.x+need.x > 463 or finder.detail.global_position.y+need.y > 433:
+        out.append(finder.detail.text)
+    if finder.status.global_position.x+finder.status.get_minimum_size().x > 463:
+        out.append(finder.status.text)
+    if finder.footer.global_position.x+finder.footer.get_minimum_size().x > 1880:
+        out.append(finder.footer.text)
+    return out
 """
 # Every drawn frame during a transition, reduced to a small grey image.
 FRAMES = """
@@ -112,7 +195,7 @@ def project(tmp_path, film=False):
 """
         text = text.replace("func _after_draw() -> void:\n", FRAMES)
     text = text.replace(marker, extra + marker).replace(ack, READBACK + ack)
-    main.write_text(text, encoding="utf8")
+    main.write_text(text + OVERFLOW, encoding="utf8")
     return Path(tmp_path)
 
 
@@ -141,6 +224,18 @@ class Player:
         self.pending.append(cmd)
         self.tick(n)
         assert not self.pending, cmd
+
+    def pull(self, handle, *amount, snap=True):
+        """Drag one handle of the selected object with the real mouse path."""
+        self.do("grab", handle, list(amount), snap)
+        assert self.probe["holding"] == handle, (handle, self.probe["chosen"])
+        turning = self.probe["turning"]
+        self.do("release", 1)
+        return turning
+
+    def turn(self, degrees):
+        self.do("press", "tool_turn")
+        self.pull("ring2", degrees)
 
     def until(self, done, limit=600000):
         for _ in range(limit):

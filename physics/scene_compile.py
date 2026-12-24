@@ -158,8 +158,11 @@ def check_pairs(xml, rows):
         raise ValueError("unexpected inherited contact pair")
 
 
-def task_config(p, spec, assets):
-    """Polar positions for the scripted controller, object yaw kept separately."""
+def task_config(p, spec, assets, free=False):
+    """Polar positions for the scripted controller, object yaw kept separately.
+
+    A free start may be tilted or raised. Only a policy can use one, the script cannot.
+    """
     row = next(r for r in spec["instances"] if r["id"] == spec["task"]["target"])
     asset = assets[row["id"]]
     key = spec["task"]["grasp"]
@@ -168,13 +171,18 @@ def task_config(p, spec, assets):
     origin = target(dict(p, radius_m=0.0), False, 0)
     # Every scene starts from the same arm pose, wherever the target lies.
     p["home_radius_m"] = p["radius_m"]
-    polar, yaws, radial = [], [], True
+    polar, yaws, radial, start = [], [], True, None
     for where, sign in ((row["root_pose"], -1), (spec["task"]["goal_pose"], 1)):
         x, y, z = np.subtract(where["position_m"], origin)
-        require(abs(z - asset["support_m"]) <= REST_M, "task object and goal must rest on the bench")
+        rests = abs(z - asset["support_m"]) <= REST_M
         angle = atan2(y, x)
         R = tf.rotation(where["quat_xyzw"])
-        require(R[2, 2] >= UPRIGHT, "task object must be upright")
+        if free and where is row["root_pose"]:
+            if not rests or R[2, 2] < UPRIGHT:
+                start = {"fallen": bool(R[2, 2] < UPRIGHT)}
+        else:
+            require(rests, "task object and goal must rest on the bench")
+            require(R[2, 2] >= UPRIGHT, "task object must be upright")
         yaws.append(atan2(R[1, 0], R[0, 0]))
         radial &= abs(sin(yaws[-1] - angle)) < 1e-9
         polar.append((hypot(x, y), sign * angle))
@@ -184,20 +192,20 @@ def task_config(p, spec, assets):
     if frame["close"]["mode"] == "squeeze":
         p["squeeze_rad"] = frame["close"]["rad"]
     # Only a radial fixed-close block keeps the wrist roll at zero, as in P1-B.
-    aligned = "squeeze_rad" in p or not radial
+    aligned = "squeeze_rad" in p or not radial or bool(start and start["fallen"])
     left, right = frame["faces_y_m"]
     return row["id"], {
         "rest_z": asset["support_m"], "width": right - left,
         "center_y": (left + right) / 2, "tcp_z": frame["tcp_z_m"],
-    }, aligned
+    }, aligned, start
 
 
-def compile_scene(spec, root=None):
+def compile_scene(spec, root=None, free=False):
     """The only entry point for Studio, Python environments and sensor workers."""
-    return build(spec, root, standard(), policy())
+    return build(spec, root, standard(), policy(), free)
 
 
-def build(spec, root, base, rules):
+def build(spec, root, base, rules, free=False):
     spec = canonical(spec)
     table, stamp = rules
     require(spec["contact_policy"] == stamp, "contact policy changed since the scene was saved")
@@ -255,9 +263,9 @@ def build(spec, root, base, rules):
             triangles=a["visual"]["faces"], color=a["color"], semantic=a["semantic"],
             size_m=size, mass_kg=a["inertial"]["mass_kg"], friction=frictions[row["id"]],
         ))
-    chosen, aligned = None, False
+    chosen, aligned, start = None, False, None
     if spec["task"]:
-        chosen, grasp, aligned = task_config(cfg["omx"], spec, assets)
+        chosen, grasp, aligned, start = task_config(cfg["omx"], spec, assets, free)
         next(o for o in cfg["objects"] if o["id"] == chosen)["grasp"] = grasp
     cfg["contact_policy"] = {"id": table["id"], "roles": dict(roles, Prop=chosen)}
     cfg["contact_pairs"] = report
@@ -267,6 +275,8 @@ def build(spec, root, base, rules):
         "aligned": aligned,
         "assets": {n: registry.reference(a) for n, a in assets.items()},
     }
+    if start:  # an ordinary start keeps the configuration it always had
+        cfg["world"]["start"] = start
     return Compiled(
         mj.MjModel.from_xml_string(xml, files), cfg, report, xml,
         cfg["world"]["scene_sha256"], cfg["world"]["mjcf_sha256"],

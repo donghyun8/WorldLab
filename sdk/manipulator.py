@@ -29,6 +29,8 @@ def home(p,frame=None):
         frame = Grasp.from_object(scene()["objects"][-1])
     if "home_radius_m" in p:
         p = dict(p, radius_m=p["home_radius_m"], yaw_rad=0.)
+    if getattr(frame,"home",None):
+        frame = Grasp(**frame.home)
     return frame.tcp(target(p, False, p["lift_m"]+frame.rest_z), -p["yaw_rad"])
 
 
@@ -37,7 +39,7 @@ def pose(body):
 
 
 class Manipulator:
-    def __init__(self,cfg=None,*,compiled=None):
+    def __init__(self,cfg=None,*,compiled=None,scripted=True):
         if compiled is not None:
             if cfg is not None or not compiled.cfg["contact_policy"]["roles"]["Prop"]:
                 raise ValueError("expected one compiled scene with a task target")
@@ -75,10 +77,16 @@ class Manipulator:
         self.qadr = m.jnt_qposadr[joints]
         self.dadr = m.jnt_dofadr[joints]
         self.limits = m.jnt_range[joints]
-        self.object_yaw,self.wrist = self.wrist_plan()
+        try:
+            self.object_yaw,self.wrist = self.wrist_plan()
+        except ValueError:
+            if scripted:
+                raise
+            # Only the script turns the wrist to the object. The start pose does not depend on it.
+            self.object_yaw,self.wrist = tuple(self.p["object_yaw_rad"]),(0.,0.,0.)
         self.revision = self.cfg["scene_revision"]-1
         self.reset()
-        if "object_yaw_rad" in self.p:
+        if scripted and "object_yaw_rad" in self.p:
             for _ in trajectory(self):
                 pass  # the registered approach must be reachable along the whole path
 
@@ -176,7 +184,7 @@ class Manipulator:
         mj.mj_resetData(m,d)
         yaw = self.wrist[0] if self.aligned else None
         q = self.ik(home(self.p,self.grasp),closing_yaw=yaw)
-        self.desired = np.r_[q,self.p["open_rad"]]
+        self.desired = np.r_[q,self.p.get("home_open_rad",self.p["open_rad"])]
         d.qpos[self.qadr] = np.r_[self.desired,-self.desired[-1]]
         d.ctrl[:] = self.desired
         mj.mj_forward(m,d)
@@ -268,7 +276,7 @@ def trajectory(robot):
             ("hold",1.,start,closed),("transport",1.25,end,closed),("arrive",.25,end,closed),
             ("lower",.8,b,closed),("release",.5,b,opened),("retreat",.7,end,opened),
             ("rest",.5,end,opened)]
-    prev,g = (home(p,frame) if "home_radius_m" in p else start),opened
+    prev,g = (home(p,frame) if "home_radius_m" in p else start),p.get("home_open_rad",opened)
     turn,aim = robot.wrist[:2]
     ticks = 0
     for phase,duration,to,grip in path:

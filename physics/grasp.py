@@ -26,6 +26,10 @@ class Grasp:
 
     @classmethod
     def from_object(cls, obj):
+        if "center_x" in obj.get("grasp", ()):
+            from sdk.regrasp import Lying
+
+            return Lying(**obj["grasp"])
         if "grasp" in obj:
             return cls(**obj["grasp"])
         _, w, h = obj["size_m"]

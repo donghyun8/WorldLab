@@ -11,7 +11,6 @@ from sdk.domain_diff import Domain
 from sdk.paired_camera import paired_camera
 from sdk.policy_package import COVERAGE
 from sdk.robot_episode import camera_request
-from sdk.scene_task import check_task
 
 
 def library():
@@ -52,10 +51,12 @@ class Drive:
             if policy is None:
                 self.policy = package.load()
             self.policy.reset()
-            self.env = env = PickEnv(scene=spec, privileged=package.gt)
+            self.env = env = PickEnv(scene=spec, privileged=package.gt, scripted=False)
             self.obs, _ = env.reset(seed=0)
             env.task.keep_contacts = False
             # The render worker accepts one scene revision, so it is fixed before the worker opens.
+            # A layout that has to fall first is shown under a revision of its own.
+            revision += bool(env.preroll)
             env.r.revision = env.r.cfg["scene_revision"] = revision
             if package.family == "Vision":
                 self.read = self.sensor.enter_context(
@@ -82,8 +83,3 @@ class Drive:
         finally:
             if self.env:
                 self.env.close()
-
-
-def prepare(spec, package, revision, policy=None):
-    check_task(spec)
-    return Drive(package, spec, revision, policy)

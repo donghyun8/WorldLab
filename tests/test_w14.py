@@ -219,7 +219,7 @@ def test_finished_run_opens_on_the_robot_desk(tmp_path, monkeypatch):
         desk.do("menu", "bench")
         desk.tick(3)
         assert app.mode == "bench" and ui.stage is layout_before and "desk" not in desk.probe["disabled"]
-        desk.do("press", "ccw")
+        desk.turn(15)
         assert ui.stage is not layout_before  # editing works again
 
 

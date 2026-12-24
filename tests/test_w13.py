@@ -353,7 +353,7 @@ def test_studio_end_to_end(desk, tmp_path):
     assert desk.probe["world"] == world  # moving keeps the same world
     desk.do("drag", "obj_1", desk.app.bench.hud()["lab"]["objects"][0]["at"])  # a click selects
     assert "obj_1" in desk.probe["chosen"]
-    desk.do("press", "ccw")
+    desk.turn(15)
     desk.do("press", "settle")
     assert "안착 완료" in desk.probe["notice"]
     desk.do("press", "save_as")

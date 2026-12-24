@@ -13,7 +13,7 @@ from sdk.jobs import INTERACTIVE, Manager
 from sdk.manipulator import Manipulator
 from sdk.policy_package import Package
 from sdk.reinforcement import positions
-from sdk.workbench import RUN, Workbench
+from sdk.workbench import FALL, RUN, Workbench
 from spike_c import tour
 
 TOOLS = {"explore", "build", "sensor", "capture", "dataset", "deploy"}
@@ -116,7 +116,7 @@ class Studio:
             old.release_for_job()
         self.jobs.interactive(wanted)
 
-    def tick_bench(self, link, commands):
+    def tick_bench(self, link, commands, dt):
         ui = self.bench
         ui.poll()
         for cmd in commands:
@@ -145,6 +145,8 @@ class Studio:
         link.scene = ui.scene
         if link.revision == ui.revision and ui.state == RUN and not ui.paused:
             ui.advance()
+        elif link.revision == ui.revision and ui.state == FALL and not ui.paused:
+            ui.follow(round(dt * 1000))  # real time, drawn at the window's own rate
 
     def start_job(self, link, kind):
         old = self.robot
@@ -241,7 +243,7 @@ class Studio:
                 self.finish_move(link)
                 return True
             if self.mode == "bench":
-                self.tick_bench(link, info["commands"])
+                self.tick_bench(link, info["commands"], dt)
                 return True
             for cmd in info["commands"]:
                 if self.mode == "robot" and isinstance(cmd, list) and cmd:

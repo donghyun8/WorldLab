@@ -16,7 +16,9 @@ from physics.scene_compile import compile_scene
 from physics.scene_spec import canonical
 from sdk.layout import Reset
 from sdk.manipulator import Manipulator
+from sdk.regrasp import plan, tilted
 from sdk.scene_task import check_task
+from sdk.settle import SETTLE, at_rest
 
 
 def subscene(world):
@@ -60,6 +62,7 @@ class Evaluator:
 
     def __init__(self, r):
         self.goal = target(r.p, True, r.grasp.rest_z)
+        self.floor = self.goal[2]  # the 5 cm lift is measured from here
         self.held = self.rest = 0
         self.carried = self.arrived = False
         self.reason = ""
@@ -113,12 +116,12 @@ class Evaluator:
             self.early_contact = True
         if touched.issuperset(FINGERS):
             self.grasped = True
-        supported = r.support in touched
         dual = touched == {r.payload, *FINGERS}
         dz = pos[2] - self.goal[2]
         err = np.linalg.norm(pos[:2] - self.goal[:2])
-        self.peak = max(self.peak, float(dz))
-        if dual and dz >= 0.05:
+        lift = pos[2] - self.floor
+        self.peak = max(self.peak, float(lift))
+        if dual and lift >= 0.05:
             tcp = r.data.body("end_effector_link")
             R = tcp.xmat.reshape(3, 3).T
             rel, rot = R @ (pos - tcp.xpos), R @ obj.xmat.reshape(3, 3)
@@ -139,20 +142,24 @@ class Evaluator:
             self.carried = False
         if self.carried and dual and err <= 0.015:
             self.arrived = True
-        if (
-            self.arrived
-            and supported
-            and touched.isdisjoint(FINGERS)
-            and r.opening() > r.grasp.width
-            and abs(dz) <= 0.002
-            and err <= 0.015
-            and self.speed(r) <= 0.005
-        ):
+        if self.arrived and self.resting(r, dz, err):
             self.rest += 1
         else:
             self.rest = 0
         if dz < -r.obj["size_m"][2]:
             self.reason = "fell"
+
+
+    def resting(self, r, dz, err):
+        """Released at the registered height of an upright object."""
+        return (
+            r.support in self.touched
+            and self.touched.isdisjoint(FINGERS)
+            and r.opening() > r.grasp.width
+            and abs(dz) <= 0.002
+            and err <= 0.015
+            and self.speed(r) <= 0.005
+        )
 
 
 class SceneEvaluator(Evaluator):
@@ -161,9 +168,28 @@ class SceneEvaluator(Evaluator):
     def __init__(self, r):
         super().__init__(r)
         self.closing = self.foreign_contact = False
+        self.opened = "home_open_rad" not in r.p  # a grip on another side may open further first
         self.start = {n: r.data.body(n).xpos.copy() for n in r.others}
         self.shift = 0.0
         self.yaw_error = self.heading_error(r)
+        self.free = r.cfg["world"].get("start")  # None for an upright object on the bench
+        self.fallen = bool(self.free and self.free["fallen"])
+        if self.free:
+            self.floor = float(r.data.body(r.payload).xpos[2])
+
+    def resting(self, r, dz, err):
+        """A fallen object has no registered height, so contacts and motion decide alone."""
+        if not self.fallen:
+            return super().resting(r, dz, err)
+        return (
+            r.support in self.touched  # directly on the bench
+            and self.touched.isdisjoint(LINKS)  # let go by the whole robot
+            and not self.touched - {r.payload, r.support}  # not on or against another object
+            and r.opening() > r.grasp.width
+            and err <= 0.015
+            and self.speed(r) <= SETTLE["speed"]
+            and np.linalg.norm(r.data.joint(r.payload).qvel[3:6]) <= SETTLE["spin"]
+        )
 
     def heading_error(self, r):
         """Signed heading minus the goal yaw, wrapped to half a turn. Not part of success."""
@@ -173,7 +199,9 @@ class SceneEvaluator(Evaluator):
 
     def before_closing(self, r):
         # The first command that leaves the open position by a tenth. No fixed schedule.
-        self.closing |= bool(r.desired[5] < 0.9 * r.p["open_rad"])
+        narrow = bool(r.desired[5] < 0.9 * r.p["open_rad"])
+        self.closing |= self.opened and narrow
+        self.opened |= not narrow
         return not self.closing
 
     def speed(self, r):
@@ -191,12 +219,15 @@ class SceneEvaluator(Evaluator):
         self.yaw_error = self.heading_error(r)
 
     def report(self):
-        return dict(
+        out = dict(
             early_contact=self.early_contact,
             foreign_contact=self.foreign_contact,
             neighbor_shift_m=self.shift,
-            final_yaw_err=self.yaw_error,  # rad
+            final_yaw_err=None if self.fallen else self.yaw_error,  # rad
         )
+        if self.free:
+            out.update(start="fallen" if self.fallen else "raised", lift_base_m=self.floor)
+        return out
 
 
 class PickEnv(gym.Env):
@@ -204,21 +235,39 @@ class PickEnv(gym.Env):
 
     Pass either a sampling profile or one saved worldlab.scene/1 layout. A scene is
     compiled again at every reset and always starts from the same state.
+
+    scripted=False is for policies. It accepts any object pose and any reach, and lets a
+    layout that would still move come to rest first. That time is not part of the episode:
+    `scene` is then the resting start, `layout` the original and `preroll` its ticks.
+
+    regrasp=True is for the script. A target that lies still on another side is held by the
+    vertical faces it has there. Reach and clearance are checked, success is not promised.
     """
 
     metadata: ClassVar[dict] = {"render_modes": []}
 
     def __init__(
         self, *, profile=Reset(), partial=False, chunk=False, horizon=160, privileged=False, camera=None,
-        scene=None,
+        scene=None, scripted=True, regrasp=False,
     ):
+        self.scripted, self.preroll = scripted, 0
+        if scene is None and (regrasp or not scripted):
+            raise ValueError("a free start needs a saved scene")
+        if regrasp and not scripted:
+            raise ValueError("only the script needs a grip")
         if scene is not None:
             if profile != Reset() or partial:
                 raise ValueError("a saved scene replaces profile and partial")
-            scene = canonical(scene)
+            scene = self.layout = canonical(scene)
             if scene["task"] is None:
                 raise ValueError("choose a task target first")
-            check_task(scene)
+            self.regrasp = regrasp and tilted(scene)
+            if self.regrasp:
+                plan(scene)
+            elif scripted:
+                check_task(scene)
+            else:
+                scene, self.preroll = at_rest(scene)
         self.scene = scene
         self.profile, self.partial, self.chunk = profile, partial, chunk
         if type(horizon) is not int or horizon < 1:
@@ -253,9 +302,9 @@ class PickEnv(gym.Env):
             raise ValueError("use Reset for physics ranges")
         self.seed_used = int(self.np_random.integers(2**63 - 1)) if seed is None else int(seed)
         if self.scene:
-            built = compile_scene(self.scene)
+            built = plan(self.scene) if self.regrasp else compile_scene(self.scene, free=not self.scripted)
             cfg = dict(built.cfg, scene_revision=built.cfg["scene_revision"] + self.resets)
-            self.r = r = Manipulator(compiled=replace(built, cfg=cfg))
+            self.r = r = Manipulator(compiled=replace(built, cfg=cfg), scripted=self.scripted)
         else:
             cfg = self.profile.sample(np.random.default_rng(self.seed_used))
             if self.partial:
@@ -303,7 +352,8 @@ class PickEnv(gym.Env):
         obj = r.data.body(r.payload)
         R = obj.xmat.reshape(3, 3)
         poses = {b.name: np.r_[b.pose.position_m, b.pose.quat_xyzw] for b in s.bodies}
-        grasp = obj.xpos + R @ [0.0, r.grasp.center_y, r.grasp.tcp_z]
+        grip = r.cfg["world"].get("start", {}).get("grip")
+        grasp = obj.xpos + R @ (grip["point_m"] if grip else [0.0, r.grasp.center_y, r.grasp.tcp_z])
         return dict(
             com=obj.xipos.copy(),
             grasp_frame=np.r_[grasp, tf.matrix_quat_xyzw(R)],
