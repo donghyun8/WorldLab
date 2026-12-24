@@ -20,6 +20,11 @@ INPUT = """
             for i in desk.files.item_count:
                 if desk.files.get_item_text(i)==cmd[1]:
                     desk.files.select(i)
+        elif cmd[0]=="controller":
+            for i in desk.control.item_count:
+                if desk.control.get_item_metadata(i)==cmd[1]:
+                    desk.control.select(i)
+                    desk.control.item_selected.emit(i)
         elif cmd[0]=="model":
             desk.send(["model",cmd[1]])
         elif cmd[0]=="menu":
@@ -54,7 +59,8 @@ READBACK = """
                 if d.buttons[key].disabled:
                     off.append(key)
             ack.controls.probe = {"world":str(get_instance_id()),"disabled":off,"notice":finder.footer.text,
-                "objects":d.data.objects.size(),"assets":range(d.assets.item_count).map(func(i): return d.assets.get_item_text(i)),"facts":d.facts.text,"guide":d.guide.text,"chosen":d.chosen.text,
+                "objects":d.data.objects.size(),"assets":range(d.assets.item_count).map(func(i): return d.assets.get_item_text(i)),"facts":d.facts.text,"guide":d.guide.text,"status":d.status_line.text,"difference":d.difference.text,
+                "controllers":range(d.control.item_count).map(func(i): return d.control.get_item_metadata(i)),"controller":d.control.get_item_metadata(d.control.selected),"chosen":d.chosen.text,
                 "ring":xyz(nodes.placement_ring.global_position) if nodes.has("placement_ring") else null}
 """
 # Every drawn frame during a transition, reduced to a small grey image.

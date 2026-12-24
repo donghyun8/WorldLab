@@ -22,6 +22,11 @@ var count := Label.new()
 var chosen := Label.new()
 var guide := Label.new()
 var facts := Label.new()
+var control := OptionButton.new()
+var status_line := Label.new()
+var difference := Label.new()
+var known_controllers = null
+var last_light := []
 var buttons := {}
 var known_files = null
 
@@ -66,11 +71,16 @@ func setup(owner_finder, studio, initial: Dictionary) -> void:
     item(right,"target","작업 대상으로",Rect2(20,172,140,46),func(): send(["target"]))
     item(right,"grasp","파지면 바꾸기",Rect2(172,172,140,46),func(): send(["grasp"]))
     item(right,"delete","삭제",Rect2(20,228,292,46),func(): send(["delete"]))
-    var low := card(Rect2(1548,657,332,180))
-    item(low,"settle","바닥에 안착",Rect2(20,20,140,62),func(): send(["settle"]))
-    item(low,"run","실행",Rect2(172,20,140,62),func(): send("pause" if data.editable else "reset"))
-    item(low,"record","기록 실행",Rect2(20,96,140,62),func(): send(["cancel"] if data.recording else ["record"]))
-    item(low,"desk","모델로 실행",Rect2(172,96,140,62),func(): send(["desk"]))
+    var low := card(Rect2(1548,657,332,280))
+    dropdown(low,control,Rect2(20,14,292,46))
+    control.item_selected.connect(func(i): send(["controller",control.get_item_metadata(i)]))
+    app.label(low,status_line,"",20,65,17,app.PAPER)
+    app.label(low,difference,"",20,90,15,app.MUTED)
+    item(low,"settle","바닥에 안착",Rect2(20,118,140,46),func(): send(["settle"]))
+    item(low,"run","실행",Rect2(172,118,140,46),func(): send("pause" if data.editable else "reset"))
+    item(low,"record","기록 실행",Rect2(20,172,140,46),func(): send(["cancel"] if data.recording else ["record"]))
+    item(low,"retry","다시 실행",Rect2(172,172,140,46),func(): send(["retry"]))
+    item(low,"desk","로봇 조작에서 열기",Rect2(20,226,292,40),func(): send(["desk"]))
     refresh(initial)
 
 func card(bounds: Rect2) -> Panel:
@@ -110,6 +120,38 @@ func describe() -> void:
     facts.text = "%.1f g    패드 마찰 %.2f    Hull %d개\nCoM   %.1f / %.1f / %.1f mm" % [
         row.mass_g,row.friction,row.hulls,row.com_mm[0],row.com_mm[1],row.com_mm[2]]
 
+func controllers() -> void:
+    if known_controllers != data.controllers:
+        known_controllers = data.controllers
+        control.clear()
+        for row in data.controllers:
+            control.add_item(row[1])
+            control.set_item_metadata(control.item_count-1,row[0])
+    for i in control.item_count:
+        if control.get_item_metadata(i) == data.controller and control.selected != i:
+            control.select(i)
+    control.disabled = not (data.editable or data.retry)
+    control.modulate.a = 0.4 if control.disabled else 1.0
+    status_line.modulate = app.PAPER
+    difference.text = ""
+    if data.controller == "script":
+        status_line.text = "정답 위치로 경로를 계산해요"
+        return
+    if data.domain == null:
+        status_line.text = "실행할 수 있는 배치가 아니에요"
+        return
+    var diff: Dictionary = data.domain
+    status_line.text = {"unknown":"학습 영역 정보 없음","inside":"학습 조건 범위 안","partial":"일부 조건 미기록","outside":"학습 조건 범위 밖","unsupported":"비교할 수 없는 조건"}[diff.status]
+    status_line.modulate = PICK if diff.status == "inside" else (OBJECT if diff.status == "outside" else app.PAPER)
+    var names := PackedStringArray()
+    for field in diff.differences:
+        names.append({"block":"물체 위치","goal":"목표 위치","pair_friction":"마찰","mass_kg":"질량","contact_policy":"접촉 규칙","color":"색상","lighting":"조명","coupling":"결합 조건","asset":"물체 종류","other_objects":"다른 물체","orientation":"물체 방향"}[field])
+    if diff.get("asset") != null:
+        status_line.text = "Asset Changed   " + diff.asset.trained + " → " + diff.asset.now
+        status_line.modulate = OBJECT
+    if not names.is_empty():
+        difference.text = "차이   " + ", ".join(names.slice(0,3)) + ("  외 %d" % (names.size()-3) if names.size() > 3 else "")
+
 func enable(key: String, on: bool) -> void:
     buttons[key].disabled = not on
     buttons[key].modulate.a = 1.0 if on else 0.4
@@ -121,6 +163,12 @@ func send(command) -> void:
 func flush_events() -> void:
     if app.menu.visible:
         cancel()
+        return
+    var sun = finder.get_parent().get_node("Sun")
+    var now := [sun.light_energy,sun.light_color.to_html(false)]
+    if last_light != now:
+        finder.events.append(["light",now[0],now[1]])
+        last_light = now
 
 func cancel() -> void:
     drag = ""
@@ -177,14 +225,16 @@ func refresh(ui: Dictionary) -> void:
     buttons.run.text = "실행" if data.state == "EDIT_PAUSED" else "정지하고 편집"
     enable("run",data.runnable or (data.state == "SIM_RUNNING" and not data.recording))
     buttons.record.text = "기록 취소" if data.recording else "기록 실행"
-    enable("record",data.runnable or data.recording)
+    enable("record",data.recordable or data.recording)
+    enable("retry",data.retry)
     enable("desk",data.transferable)
+    controllers()
     if data.checking:
-        guide.text = "경로와 충돌을 확인하고 있어요.\nR   취소"
+        guide.text = ("경로와 충돌을 확인하고 있어요." if data.controller == "script" else "경로를 확인하고 모델을 준비해요.")+"\nR   취소"
     elif data.recording:
         guide.text = "기록 중에는 멈추거나 편집할 수 없어요."
     elif data.state == "SIM_RUNNING":
-        guide.text = "실행이 끝났어요.   R   편집으로\n모델로 실행을 바로 눌러도 돼요." if data.transferable else "실행 중에는 편집할 수 없어요.\nR   실행 전 배치로 돌아가기"
+        guide.text = "조종을 바꿔 다시 실행하면\n같은 배치에서 비교할 수 있어요." if data.retry else "실행 중에는 편집할 수 없어요.\nR   실행 전 배치로 돌아가기"
     elif data.main_camera == "wrist":
         guide.text = "메인을 고정 시점으로 바꾸면\n물체를 옮길 수 있어요."
     else:

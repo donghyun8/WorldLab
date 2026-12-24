@@ -27,11 +27,13 @@ from physics.scene_compile import compile_scene, policy
 from physics.scene_spec import MAX_OBJECTS, ROBOT, SCHEMA, WORKSPACE, canonical, fingerprint, load, order, save
 from physics.world import Part, Pose
 from robot_mode import Panel
+from sdk import bench_policy
 from sdk.manipulator import Manipulator, RobotSnapshot, home, pose
 from sdk.paired_camera import ring_radii, ring_scene
 from sdk.scene_task import check_task, log_run
 
 EDIT, RUN = "EDIT_PAUSED", "SIM_RUNNING"
+SCRIPT = "script"
 SCENES = ROOT / "workspace/scenes"
 EPISODES = ROOT / "workspace/scene_episodes"
 NAME = re.compile("[A-Za-z0-9_-]{1,40}")
@@ -91,6 +93,7 @@ class Stage:
 
     def __init__(self, spec):
         self.spec, self.problem, self.q = canonical(spec), "", parked()
+        self.robot = None  # the runnable task at tick zero, for comparisons only
         task = self.spec["task"]
         try:
             built = compile_scene(self.spec)
@@ -117,7 +120,8 @@ class Stage:
             self.ring = float(ring_radii(self)[1])
         if task and not self.problem:
             try:
-                self.q = Manipulator(compiled=built).desired
+                self.robot = Manipulator(compiled=built)
+                self.q = self.robot.desired
             except ValueError as error:
                 self.problem = explain(error)
         joints = [self.model.body(n).jntadr[0] for n in LINKS[1:]]
@@ -268,11 +272,16 @@ class Workbench(Panel):
         self.state, self.paused = EDIT, True
         self.env = self.expert = self.run = None
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbench")
-        self.pending = None  # ("check" | "record", future)
+        self.pending = None  # ("check" | "load" | "record", future)
         self.cancelled = False
         self.timing = {}
         self.rebuild = False
         self.stage = None
+        self.controller, self.models = SCRIPT, {}
+        self.policy = self.loaded = self.drive = None  # adapter, its package, current episode
+        self.claim, self.claimed = (lambda on: None), False  # Studio lends the GPU
+        self.domain = self.current = self.light = None
+        self.results = {}  # last result of each controller on this exact layout
         self.revision = 0
         self.show(Stage(blank()))
         self.rebuild = False
@@ -287,6 +296,13 @@ class Workbench(Panel):
             self.notice = f"읽지 못한 에셋 {len(problems)}개   /   {problems[0]}"[:110]
         elif old and new:
             self.notice = "새 에셋   " + ", ".join(new)[:90]
+        self.models = bench_policy.library()
+        if self.loaded and self.loaded != self.package():
+            self.release()  # replaced or removed while another room was open
+        if self.controller != SCRIPT and not self.package():
+            self.controller = SCRIPT
+            self.notice = "고른 모델이 등록 폴더에 없어요. 스크립트로 바꿨어요"
+        self.compare()
 
     # Presentation ---------------------------------------------------------------
 
@@ -294,11 +310,14 @@ class Workbench(Panel):
         """Swap in one complete layout. A new revision, episode and tick zero every time."""
         old, self.stage = self.stage, stage
         self.rebuild |= old is None or old.topology() != stage.topology()
+        if old is None or old.sha256 != stage.sha256:
+            self.results = {}
         self.fresh(stage)
         self.scene = stage.scene()
         self.listing = self.files()
         if self.selected not in ([*stage.names, "goal"] if stage.spec["task"] else stage.names):
             self.selected = ""
+        self.compare()
 
     def fresh(self, robot):
         self.revision += 1
@@ -324,6 +343,24 @@ class Workbench(Panel):
         """The run is over and only its final pose is still on screen."""
         return self.state == RUN and not self.busy and (self.env.done or self.run["reason"] == "error")
 
+    def package(self):
+        return self.models.get(self.controller, (None,))[0]
+
+    def label(self):
+        return "스크립트" if self.controller == SCRIPT else self.models[self.controller][1].split("   ")[0]
+
+    def compare(self):
+        """Current layout against the chosen model's training range."""
+        package = self.package()
+        self.domain = package and bench_policy.envelope(package)
+        self.current = None
+        if package and self.stage.robot:
+            self.current = bench_policy.inspect(self.domain, self.stage.robot, self.stage.scene(), self.light)
+
+    def lighting(self, energy, color):
+        self.light = (energy, color)
+        self.compare()
+
     def transferable(self):
         """The layout can go to the robot desk, also straight after a finished run."""
         ready = self.editable() or self.finished()
@@ -332,22 +369,24 @@ class Workbench(Panel):
     def hud(self, key=""):
         spec, task = self.spec, self.spec["task"]
         recording = self.busy and self.pending[0] == "record"
-        checking = self.busy and self.pending[0] == "check"
+        checking = self.busy and self.pending[0] in ("check", "load")
         step = self.r.tick
         rows = {r["id"]: r for r in spec["instances"]}
         lines = [f"장면    {self.file or '저장 전'}{'  *' if self.dirty() else ''}",
                  f"물체    {len(rows)} / {MAX_OBJECTS}"]
         if task:
-            lines.append(f"대상    {task['target']}   {rows[task['target']]['asset']['id']}")
-            lines.append(f"파지    {task['grasp']}")
+            lines.append(f"대상    {task['target']}   {rows[task['target']]['asset']['id']}   ·   {task['grasp']}")
         else:
             lines.append("대상    없음")
         if self.stage.problem:
             lines.append("실행 불가   " + self.stage.problem[:34])
         if self.run and self.run.get("report"):
             row = self.run["report"]
-            lines.append(f"결과    {self.run['reason'] or '진행 중'}")
+            if not self.run["reason"]:
+                lines.append("결과    진행 중")
             lines.append(f"방향 오차  {np.degrees(row['final_yaw_err']):+.1f}°   옆 물체 이동 {row['neighbor_shift_m'] * 1000:.1f} mm")
+        for name, result in list(self.results.items())[-3:]:
+            lines.append(f"{name}    {result}")
         mode = "REC" if recording else ("CHECKING" if checking else self.state)
         if self.state == RUN and self.paused and not recording:
             mode += "  ·  PAUSED"
@@ -359,7 +398,10 @@ class Workbench(Panel):
                 inset_camera=self.camera, state=self.state, editable=self.editable(),
                 recording=recording, checking=checking,
                 runnable=self.editable() and bool(task) and not self.stage.problem,
-                transferable=self.transferable(),
+                transferable=self.transferable(), retry=self.finished(),
+                recordable=self.editable() and bool(task) and not self.stage.problem and self.controller == SCRIPT,
+                controllers=[[SCRIPT, "스크립트   정답 위치 사용"], *([k, text] for k, (_, text) in self.models.items())],
+                controller=self.controller, domain=self.current,
                 views={n: self.r.camera_pose(n).godot(engine_camera=True) for n in ("preview", "wrist")},
                 assets=[
                     dict(id=k, mass_g=a["inertial"]["mass_kg"] * 1000, friction=a["pad_friction"],
@@ -415,13 +457,18 @@ class Workbench(Panel):
                 self.advance()
         elif name == "reset" and self.state == RUN and not self.busy:
             self.stop()
+        elif name == "retry" and self.finished():
+            self.stop()
+            self.request_run(False)
+        elif name == "controller":
+            self.choose(*args)
         elif name in ("pause", "record") and self.editable():
             self.request_run(name == "record")
         elif name in EDITS:
             if not self.editable():
                 raise ValueError("실행 중에는 편집할 수 없어요. R로 정지하세요")
             EDITS[name](self, *args)
-        elif name in ("reset", "step", "pause", "record"):
+        elif name in ("reset", "step", "pause", "record", "retry"):
             pass  # nothing to stop or advance in this state
         else:
             self.notice = "편집: 드래그   /   실행: Space"
@@ -616,14 +663,65 @@ class Workbench(Panel):
 
     # Runs -----------------------------------------------------------------------
 
+    def choose(self, key):
+        """Pick who moves the arm. The previous policy leaves the GPU before another loads."""
+        if not (self.editable() or self.finished()):
+            raise ValueError("실행 중에는 조종을 바꿀 수 없어요. R로 정지하세요")
+        if key != SCRIPT and key not in self.models:
+            raise ValueError("등록되지 않은 모델이에요")
+        if key == self.controller:
+            return
+        self.release()
+        self.controller = key
+        self.compare()
+        again = "다시 실행" if self.finished() else "실행"
+        self.notice = f"조종   {self.label()}   /   {again}하면 같은 배치에서 시작해요"
+
+    def release(self):
+        """Give back the policy, its GPU memory and the lease. Safe to repeat."""
+        policy, self.policy, self.loaded = self.policy, None, None
+        try:
+            if policy:
+                policy.unload()
+        finally:
+            if self.claimed:
+                self.claimed = False
+                self.claim(False)
+
+    def abandon(self):
+        """Wait for a policy that is still loading and keep nothing of its episode."""
+        if self.pending and self.pending[0] == "load":
+            future, self.pending = self.pending[1], None
+            try:
+                drive = future.result()
+            except Exception:  # noqa: BLE001 - a failed load has already cleaned up
+                return
+            self.policy = drive.policy
+            drive.close()
+
     def request_run(self, record):
         if not self.spec["task"]:
             raise ValueError("먼저 작업 대상을 고르세요")
         if self.stage.problem:
             raise ValueError("실행 불가: " + self.stage.problem)
+        package = self.package()
+        if package and record:
+            raise ValueError("기록은 스크립트로만 할 수 있어요. 조종을 스크립트로 바꾸세요")
+        if package:
+            try:
+                self.claim(True)
+            except RuntimeError as error:
+                raise ValueError("GPU를 쓸 수 없어요: " + str(error)) from error
+            self.claimed = True
         self.cancelled = False
         self.record_next = record
         self.started = perf_counter()
+        self.timing = {k: v for k, v in self.timing.items() if k in ("edit_ms", "settle_ms")}
+        if package:
+            self.notice = f"경로를 확인하고 모델을 준비하고 있어요   /   {self.label()}"
+            self.pending = ("load", self.pool.submit(
+                bench_policy.prepare, deepcopy(self.spec), package, self.revision + 1, self.policy))
+            return
         self.notice = "전체 경로와 충돌을 확인하고 있어요"
         self.pending = ("check", self.pool.submit(check_task, deepcopy(self.spec)))
 
@@ -635,7 +733,15 @@ class Workbench(Panel):
         self.pending = None
         try:
             result = future.result()
-            if kind == "check":
+            if kind == "load":
+                self.timing["load_ms"] = (perf_counter() - self.started) * 1000
+                self.policy, self.loaded = result.policy, self.package()
+                if self.cancelled:
+                    result.close()
+                    self.notice = "실행을 취소했어요"
+                else:
+                    self.start(result)
+            elif kind == "check":
                 self.timing["check_ms"] = (perf_counter() - self.started) * 1000
                 if self.cancelled:
                     self.notice = "실행을 취소했어요"
@@ -650,20 +756,25 @@ class Workbench(Panel):
             self.notice = "기록을 취소했어요"
         except Exception as error:  # noqa: BLE001 - the window outlives any failed run
             print("Workbench run failed", repr(error), flush=True)
-            if self.state == RUN:
+            if self.state == RUN or self.drive:
                 self.stop()
+            self.release()
             self.notice = "실행 불가: " + explain(error)[:90]
 
-    def start(self):
+    def start(self, drive=None):
         from sdk.demonstrate import Expert
         from sdk.pick import PickEnv
 
         start = perf_counter()
-        env = PickEnv(scene=self.spec)
-        env.reset(seed=0)
-        self.timing["compile_ms"] = (perf_counter() - start) * 1000
-        env.task.keep_contacts = False
-        self.expert = Expert(env)
+        if drive:
+            env = drive.env
+            self.expert = self.drive = drive
+        else:
+            env = PickEnv(scene=self.spec)
+            env.reset(seed=0)
+            self.timing["compile_ms"] = (perf_counter() - start) * 1000
+            env.task.keep_contacts = False
+            self.expert = Expert(env)
         self.timing["start_ms"] = (perf_counter() - start) * 1000
         self.env = env
         world = env.r.cfg["world"]
@@ -676,23 +787,30 @@ class Workbench(Panel):
         self.fresh(env.r)
         env.r.cfg["scene_revision"] = self.revision
         self.state, self.paused = RUN, False
-        self.notice = "실행 중   /   Space 일시정지   ·   R 정지하고 편집"
+        self.notice = f"{self.label()} 실행 중   /   Space 일시정지   ·   R 정지하고 편집"
         self.log("start")
 
     def log(self, event):
-        log_run(event=event, controller="script", episode=self.uid, asset_mismatch=None,
-                file=self.file, timing_ms=self.timing, **{k: v for k, v in self.run.items() if v is not None})
+        now = self.current or {}
+        extra = dict(domain=now["status"], differences=now["differences"]) if now else {}
+        log_run(event=event, controller=self.controller, episode=self.uid, asset_mismatch=now.get("asset"),
+                **extra, file=self.file, timing_ms=self.timing, **{k: v for k, v in self.run.items() if v is not None})
 
     def advance(self, _n=1):
         """One 20 Hz boundary, the same calls a Python loop makes."""
         if self.env is None or self.env.done:
             return
         try:
-            *_, info = self.env.step(self.expert()[1])
-        except (ValueError, ArithmeticError, RuntimeError) as error:
+            obs, *_, info = self.env.step(self.expert()[1])
+            if self.drive:
+                self.drive.obs = obs
+        except (ValueError, ArithmeticError, RuntimeError, OSError, EOFError) as error:
             self.paused = True
+            if self.drive:
+                self.drive.close()
             self.run["reason"] = "error"
             self.notice = "실행 오류: " + str(error)[:90]
+            self.score("오류")
             self.log("error")
             return
         self.motion.update(bytes.fromhex(self.env.task.trace.hexdigest()))
@@ -700,8 +818,17 @@ class Workbench(Panel):
                         steps=self.run["steps"] + 1, motion_sha256=self.motion.hexdigest())
         if self.env.done:
             self.paused = True
-            self.notice = ("배치 성공" if info["reason"] == "placed" else "배치 실패   " + info["reason"]) + "   /   R 편집   ·   모델로 실행 가능"
+            if self.drive:
+                self.drive.blind()
+            won = info["reason"] == "placed"
+            self.score("성공" if won else "실패 " + info["reason"])
+            self.notice = (self.label() + "   " + ("배치 성공" if won else "배치 실패   " + info["reason"])
+                           + "   /   조종을 바꿔 다시 실행   ·   R 편집")
             self.log("end")
+
+    def score(self, text):
+        self.results.pop(self.label(), None)
+        self.results[self.label()] = f"{text}   {self.r.tick / 1000:.2f} s"
 
     def start_recording(self):
         view = self.camera
@@ -737,21 +864,32 @@ class Workbench(Panel):
 
     def stop(self):
         """Back to the layout before the run. A finished pose never becomes a layout."""
-        if self.env:
+        if self.drive:
+            self.drive.close()
+        elif self.env:
             self.env.close()
-        self.env = self.expert = None
+        self.env = self.expert = self.drive = None
         self.state, self.paused = EDIT, True
         self.show(self.stage)
         self.notice = "편집 상태   /   실행 전 배치"
 
     def suspend(self):
+        """Another room opens. A script run waits here, a policy run ends and frees the GPU."""
         self.paused = True
+        self.abandon()
+        if self.drive:
+            self.stop()
+        self.release()
 
     def close(self):
         self.cancelled = True
+        self.abandon()
         self.pool.shutdown(wait=True, cancel_futures=True)
-        if self.env:
+        if self.drive:
+            self.drive.close()
+        elif self.env:
             self.env.close()
+        self.release()
 
 
 EDITS = {

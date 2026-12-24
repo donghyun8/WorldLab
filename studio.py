@@ -83,6 +83,7 @@ class Studio:
                 self.bench.scan()
             else:
                 self.bench = Workbench()
+            self.bench.claim = self.lend_gpu
             self.bench.rebuild = False
             scene = self.bench.scene
         link.enter_studio(scene, room, notice=notice)
@@ -106,10 +107,22 @@ class Studio:
                 self.jobs.interactive(False)
         self.robot = updated
 
+    def lend_gpu(self, wanted):
+        """One policy in GPU memory at a time. The bench asks before loading one."""
+        old = self.robot
+        if wanted and old and old.model:
+            self.robot = RobotLab(old.layout, None, old)
+            self.robot.notice = "작업대에서 모델을 실행하면서 이 화면의 모델을 내렸어요"
+            old.release_for_job()
+        self.jobs.interactive(wanted)
+
     def tick_bench(self, link, commands):
         ui = self.bench
         ui.poll()
         for cmd in commands:
+            if isinstance(cmd, list) and cmd[0] == "light":
+                ui.lighting(*cmd[1:])  # about the room, not about a layout
+                continue
             if ui.revision != link.revision:
                 break  # the player has not seen this layout yet
             if cmd == ["desk"]:
