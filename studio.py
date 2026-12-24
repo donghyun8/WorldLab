@@ -79,7 +79,10 @@ class Studio:
             self.robot = self.robot or RobotLab()
             scene = dict(self.robot.scene, scene_revision=self.robot.r.revision)
         elif room == "bench":
-            self.bench = self.bench or Workbench()
+            if self.bench:
+                self.bench.scan()
+            else:
+                self.bench = Workbench()
             self.bench.rebuild = False
             scene = self.bench.scene
         link.enter_studio(scene, room, notice=notice)
@@ -111,9 +114,11 @@ class Studio:
                 break  # the player has not seen this layout yet
             if cmd == ["desk"]:
                 try:
-                    if not ui.editable():
-                        raise ValueError("먼저 실행을 정지하세요")
+                    if not ui.transferable():
+                        raise ValueError("실행이 끝나거나 정지한 뒤에 누르세요")
                     self.set_layout(SceneLayout(ui.spec))
+                    if ui.finished():
+                        ui.stop()  # the bench waits with the layout, not the final pose
                 except (ValueError, ArithmeticError) as error:
                     ui.notice = "로봇 조작에서 열 수 없어요: " + str(error)[:80]
                     continue

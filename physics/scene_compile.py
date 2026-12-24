@@ -192,7 +192,7 @@ def task_config(p, spec, assets):
     }, aligned
 
 
-def compile_scene(spec, root=registry.ROOT):
+def compile_scene(spec, root=None):
     """The only entry point for Studio, Python environments and sensor workers."""
     return build(spec, root, standard(), policy())
 

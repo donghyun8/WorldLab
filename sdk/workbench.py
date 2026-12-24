@@ -260,9 +260,7 @@ def settle(spec):
 class Workbench(Panel):
     def __init__(self, scenes=SCENES, episodes=EPISODES):
         self.folder, self.episodes = Path(scenes), Path(episodes)
-        self.catalog = [
-            (key, version, registry.load(key, version)) for key, version in registry.catalog()
-        ]
+        self.catalog = {}
         self.camera, self.main_camera = "wrist", "preview"
         self.file, self.saved = "", None
         self.selected = ""
@@ -278,6 +276,17 @@ class Workbench(Panel):
         self.revision = 0
         self.show(Stage(blank()))
         self.rebuild = False
+        self.scan()
+
+    def scan(self):
+        """Read the registry again. A broken file is reported and never hides the others."""
+        old = self.catalog
+        self.catalog, problems = registry.library()
+        new = [k for k in self.catalog if k not in old]
+        if problems:
+            self.notice = f"읽지 못한 에셋 {len(problems)}개   /   {problems[0]}"[:110]
+        elif old and new:
+            self.notice = "새 에셋   " + ", ".join(new)[:90]
 
     # Presentation ---------------------------------------------------------------
 
@@ -311,6 +320,15 @@ class Workbench(Panel):
     def editable(self):
         return self.state == EDIT and not self.busy
 
+    def finished(self):
+        """The run is over and only its final pose is still on screen."""
+        return self.state == RUN and not self.busy and (self.env.done or self.run["reason"] == "error")
+
+    def transferable(self):
+        """The layout can go to the robot desk, also straight after a finished run."""
+        ready = self.editable() or self.finished()
+        return ready and bool(self.spec["task"]) and not self.stage.problem
+
     def hud(self, key=""):
         spec, task = self.spec, self.spec["task"]
         recording = self.busy and self.pending[0] == "record"
@@ -341,8 +359,13 @@ class Workbench(Panel):
                 inset_camera=self.camera, state=self.state, editable=self.editable(),
                 recording=recording, checking=checking,
                 runnable=self.editable() and bool(task) and not self.stage.problem,
+                transferable=self.transferable(),
                 views={n: self.r.camera_pose(n).godot(engine_camera=True) for n in ("preview", "wrist")},
-                assets=[k for k, _, _ in self.catalog],
+                assets=[
+                    dict(id=k, mass_g=a["inertial"]["mass_kg"] * 1000, friction=a["pad_friction"],
+                         com_mm=[c * 1000 for c in a["inertial"]["com_m"]], hulls=len(a["hulls"]))
+                    for k, a in self.catalog.items()
+                ],
                 files=self.listing, file=self.file, dirty=self.dirty(), selected=self.selected,
                 objects=[
                     dict(id=n, asset=rows[n]["asset"]["id"], target=bool(task) and n == task["target"],
@@ -440,7 +463,7 @@ class Workbench(Panel):
                     yield xy, azimuth
 
     def add(self, key):
-        asset = next((a for k, _, a in reversed(self.catalog) if k == key), None)
+        asset = self.catalog.get(key)
         if asset is None:
             raise ValueError("등록되지 않은 물체예요")
         if len(self.spec["instances"]) >= MAX_OBJECTS:
@@ -677,7 +700,7 @@ class Workbench(Panel):
                         steps=self.run["steps"] + 1, motion_sha256=self.motion.hexdigest())
         if self.env.done:
             self.paused = True
-            self.notice = ("배치 성공" if info["reason"] == "placed" else "배치 실패   " + info["reason"]) + "   /   R 편집으로 돌아가기"
+            self.notice = ("배치 성공" if info["reason"] == "placed" else "배치 실패   " + info["reason"]) + "   /   R 편집   ·   모델로 실행 가능"
             self.log("end")
 
     def start_recording(self):

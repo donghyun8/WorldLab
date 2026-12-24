@@ -21,6 +21,7 @@ var scene_title := Label.new()
 var count := Label.new()
 var chosen := Label.new()
 var guide := Label.new()
+var facts := Label.new()
 var buttons := {}
 var known_files = null
 
@@ -46,13 +47,16 @@ func setup(owner_finder, studio, initial: Dictionary) -> void:
     item(left,"new","새 장면",Rect2(298,108,105,46),func(): send(["new"]))
     app.label(left,count,"",20,176,18,app.MUTED)
     dropdown(left,assets,Rect2(20,206,268,46))
-    for key in data.assets:
-        assets.add_item(key)
-    if app.has_meta("bench_asset") and app.get_meta("bench_asset") < assets.item_count:
-        assets.select(app.get_meta("bench_asset"))
-    assets.item_selected.connect(func(i): app.set_meta("bench_asset",i))
+    for row in data.assets:
+        assets.add_item(row.id)
+        if row.id == app.get_meta("bench_asset",""):
+            assets.select(assets.item_count-1)
+    assets.item_selected.connect(func(i):
+        app.set_meta("bench_asset",assets.get_item_text(i))
+        describe())
     item(left,"add","추가",Rect2(298,206,105,46),func(): send(["add",assets.get_item_text(assets.selected)]))
-    app.label(left,guide,"",20,276,17,app.MUTED)
+    app.label(left,facts,"",20,262,17,app.PAPER)
+    app.label(left,guide,"",20,324,17,app.MUTED)
     var right := card(Rect2(1548,345,332,300))
     app.label(right,chosen,"",20,15,19,app.PAPER)
     item(right,"ccw","↺ 15°",Rect2(20,60,140,46),func(): send(["turn",15]))
@@ -97,6 +101,14 @@ func dropdown(parent: Panel, node: OptionButton, bounds: Rect2) -> void:
     node.get_popup().add_theme_font_size_override("font_size",19)
     node.get_popup().max_size = Vector2i(480,520)
     parent.add_child(node)
+
+func describe() -> void:
+    if assets.selected < 0:
+        facts.text = "등록된 에셋이 없어요."
+        return
+    var row: Dictionary = data.assets[assets.selected]
+    facts.text = "%.1f g    패드 마찰 %.2f    Hull %d개\nCoM   %.1f / %.1f / %.1f mm" % [
+        row.mass_g,row.friction,row.hulls,row.com_mm[0],row.com_mm[1],row.com_mm[2]]
 
 func enable(key: String, on: bool) -> void:
     buttons[key].disabled = not on
@@ -153,7 +165,8 @@ func refresh(ui: Dictionary) -> void:
     enable("save",on and not data.file.is_empty() and data.dirty)
     for key in ["save_as","new"]:
         enable(key,on)
-    enable("add",on and not data.full)
+    describe()
+    enable("add",on and not data.full and assets.selected >= 0)
     for key in ["ccw","cw"]:
         enable(key,on and (goal or row != null))
     for key in ["up","down","delete"]:
@@ -165,13 +178,13 @@ func refresh(ui: Dictionary) -> void:
     enable("run",data.runnable or (data.state == "SIM_RUNNING" and not data.recording))
     buttons.record.text = "기록 취소" if data.recording else "기록 실행"
     enable("record",data.runnable or data.recording)
-    enable("desk",data.runnable)
+    enable("desk",data.transferable)
     if data.checking:
         guide.text = "경로와 충돌을 확인하고 있어요.\nR   취소"
     elif data.recording:
         guide.text = "기록 중에는 멈추거나 편집할 수 없어요."
     elif data.state == "SIM_RUNNING":
-        guide.text = "실행 중에는 편집할 수 없어요.\nR   실행 전 배치로 돌아가기"
+        guide.text = "실행이 끝났어요.   R   편집으로\n모델로 실행을 바로 눌러도 돼요." if data.transferable else "실행 중에는 편집할 수 없어요.\nR   실행 전 배치로 돌아가기"
     elif data.main_camera == "wrist":
         guide.text = "메인을 고정 시점으로 바꾸면\n물체를 옮길 수 있어요."
     else:

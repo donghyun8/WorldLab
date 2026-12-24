@@ -1,5 +1,9 @@
-"""Compiled rigid assets, one immutable JSON per version. No USD imports at runtime."""
+"""Compiled rigid assets, one immutable JSON per version. No USD imports at runtime.
 
+    python -m physics.asset_registry NEW_ASSET.json
+"""
+
+import argparse
 import json
 import re
 from hashlib import sha256
@@ -108,12 +112,12 @@ def known_surface(name):
         between(table, name, other)
 
 
-def path(asset_id, version, root=ROOT):
+def path(asset_id, version, root=None):
     require(SLUG.fullmatch(asset_id) and VERSION.fullmatch(version), "asset identity")
-    return Path(root) / asset_id / (version + ".json")
+    return Path(root or ROOT) / asset_id / (version + ".json")
 
 
-def load(asset_id, version="1.0.0", root=ROOT):
+def load(asset_id, version="1.0.0", root=None):
     file = path(asset_id, version, root)
     if not file.is_file():
         raise ValueError(f"unknown asset {asset_id} {version}")
@@ -125,7 +129,7 @@ def load(asset_id, version="1.0.0", root=ROOT):
     return dict(doc, sha256=stamp)
 
 
-def publish(doc, root=ROOT):
+def publish(doc, root=None):
     """Same content is a no-op. A published version never changes."""
     validate(doc)
     known_surface(doc["surface"])
@@ -144,14 +148,44 @@ def publish(doc, root=ROOT):
     return file
 
 
-def catalog(root=ROOT):
-    """Every installed version, found by folder. Code holds no asset names."""
-    return [
-        (f.parent.name, f.stem)
-        for f in sorted(Path(root).glob("*/*.json"))
-        if VERSION.fullmatch(f.stem)
-    ]
+def catalog(root=None):
+    """Every installed version, found by folder, oldest first. Code holds no asset names."""
+    found = [f for f in Path(root or ROOT).glob("*/*.json") if VERSION.fullmatch(f.stem)]
+    return sorted(
+        ((f.parent.name, f.stem) for f in found),
+        key=lambda row: (row[0], [int(n) for n in row[1].split(".")]),
+    )
+
+
+def library(root=None):
+    """The newest version of each asset with its pad friction, and what could not be read."""
+    assets, problems = {}, []
+    table = json.loads(CONTACTS.read_bytes())
+    for key, version in catalog(root):
+        try:
+            asset = load(key, version, root)
+            slide = resolve(table, asset["surface"], "GripperPad")["values"][0]
+            assets[key] = dict(asset, pad_friction=slide)
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            problems.append(f"{key} {version}: {error}")
+    return assets, problems
 
 
 def reference(asset):
     return {"id": asset["asset_id"], "version": asset["version"], "sha256": asset["sha256"]}
+
+
+def main():
+    p = argparse.ArgumentParser(description="Register rigid assets. A published version never changes.")
+    p.add_argument("files", nargs="+", type=Path, help="worldlab.asset/1 JSON without sha256")
+    p.add_argument("--root", type=Path)
+    a = p.parse_args()
+    for file in a.files:
+        doc = json.loads(file.read_text(encoding="utf-8"))
+        publish(doc, a.root)
+        row = load(doc["asset_id"], doc["version"], a.root)
+        print(row["asset_id"], row["version"], row["sha256"][:12], len(row["hulls"]), "hulls")
+
+
+if __name__ == "__main__":
+    main()

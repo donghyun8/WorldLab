@@ -8,7 +8,8 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from sdk.episode_io import checksum, read_episode
-from sdk.pick import PickEnv, Reset
+from sdk.episodes import layout
+from sdk.pick import PickEnv
 
 
 def replay(export, paths):
@@ -25,7 +26,7 @@ def replay(export, paths):
         # Label playback intentionally omits injected disturbances. Use sdk.episodes.audit
         # with the original sent commands for exact reproduction.
         with PickEnv(
-            profile=Reset(**meta["profile"]), partial=meta["partial"], horizon=meta["horizon"]
+            **layout(meta), partial=meta["partial"], horizon=meta["horizon"]
         ) as env:
             env.reset(seed=meta["seed"])
             changed = 0
@@ -36,7 +37,7 @@ def replay(export, paths):
                 _, _, terminated, truncated, _ = env.step(np.asarray(action))
                 if terminated or truncated:
                     break
-            err = np.linalg.norm(env.r.data.body("block").xpos[:2] - env.task.goal[:2])
+            err = np.linalg.norm(env.r.data.body(env.r.payload).xpos[:2] - env.task.goal[:2])
             print(
                 json.dumps(
                     dict(

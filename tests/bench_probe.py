@@ -9,7 +9,7 @@ from core import ipc
 INPUT = """
     if msg is Dictionary and msg.has("probe"):
         var cmd = msg.probe
-        var desk = finder.desk
+        var desk = finder.desk if "desk" in finder else null
         if cmd[0]=="press":
             desk.buttons[cmd[1]].pressed.emit()
         elif cmd[0]=="asset":
@@ -54,7 +54,7 @@ READBACK = """
                 if d.buttons[key].disabled:
                     off.append(key)
             ack.controls.probe = {"world":str(get_instance_id()),"disabled":off,"notice":finder.footer.text,
-                "objects":d.data.objects.size(),"guide":d.guide.text,"chosen":d.chosen.text,
+                "objects":d.data.objects.size(),"assets":range(d.assets.item_count).map(func(i): return d.assets.get_item_text(i)),"facts":d.facts.text,"guide":d.guide.text,"chosen":d.chosen.text,
                 "ring":xyz(nodes.placement_ring.global_position) if nodes.has("placement_ring") else null}
 """
 # Every drawn frame during a transition, reduced to a small grey image.

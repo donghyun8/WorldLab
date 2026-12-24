@@ -61,15 +61,18 @@ def transition(env, i, label, action, phase, result):
     )
 
 
+def layout(meta):
+    """PickEnv arguments that reopen a recorded layout, a frozen profile or a saved scene."""
+    if "world" in meta["scene"]:
+        return {"scene": meta["scene"]["world"]["spec"]}
+    kind = Patch if "half_width_m" in meta["profile"] else Reset
+    return {"profile": kind(**meta["profile"])}
+
+
 def audit(path, staged=False):
     meta, observations, steps = read_episode(path, staged=staged)
-    if "world" in meta["scene"]:
-        source = {"scene": meta["scene"]["world"]["spec"]}
-    else:
-        kind = Patch if "half_width_m" in meta["profile"] else Reset
-        source = {"profile": kind(**meta["profile"])}
     with PickEnv(
-        **source,
+        **layout(meta),
         partial=meta["partial"],
         chunk=meta["chunk"],
         horizon=meta["horizon"],
