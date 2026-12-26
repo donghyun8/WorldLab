@@ -31,6 +31,52 @@ INPUT = """
             # Any text, to prove that the overflow check itself works.
             (finder.status if cmd[1]=="status" else desk.get(cmd[1])).text = cmd[2]
             studio.set_meta("measured",overflow(desk,finder))
+        elif cmd[0]=="aim":
+            # Move the mouse onto one grip marker, or press it there.
+            for row in desk.data.study.rows:
+                if int(row.id)==int(cmd[1]):
+                    for down in ([false,true] if cmd[2] else [false]):
+                        var event = InputEventMouseButton.new() if down else InputEventMouseMotion.new()
+                        if down:
+                            event.button_index = MOUSE_BUTTON_LEFT
+                            event.pressed = true
+                        event.set_meta("studio_test",true)
+                        event.position = desk.flat(desk.xyz(row.at))
+                        get_viewport().push_input(event,true)
+        elif cmd[0]=="steer":
+            # Drag with one mouse button from a free spot, or turn the wheel there.
+            var from := Vector2(cmd[2][0],cmd[2][1])
+            var way := Vector2(cmd[3][0],cmd[3][1])
+            var button := int(cmd[1])
+            var plan := [["down",from]]
+            if button in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+                for n in 8:
+                    plan.append(["motion",from+way*(n+1)/8.0])
+                plan.append(["up",from+way])
+            for step in plan:
+                var event = InputEventMouseMotion.new() if step[0]=="motion" else InputEventMouseButton.new()
+                if step[0]=="motion":
+                    event.button_mask = 1 << (button-1)
+                else:
+                    event.button_index = button
+                    event.pressed = step[0]=="down"
+                event.set_meta("studio_test",true)
+                event.position = step[1]
+                get_viewport().push_input(event,true)
+        elif cmd[0]=="strike":
+            # Left press where one point of the world is drawn.
+            var event := InputEventMouseButton.new()
+            event.button_index = MOUSE_BUTTON_LEFT
+            event.pressed = true
+            event.set_meta("studio_test",true)
+            event.position = desk.flat(vec(cmd[1]))
+            get_viewport().push_input(event,true)
+        elif cmd[0]=="own":
+            # Type one number of the placed grip and confirm it.
+            var line: LineEdit = desk.own_fields[cmd[1]]
+            line.grab_focus()
+            line.text = cmd[2]
+            line.text_submitted.emit(cmd[2])
         elif cmd[0]=="menu":
             studio.toggle()
             studio.choose(cmd[1])
@@ -39,6 +85,7 @@ INPUT = """
             key.set_meta("studio_test",true)
             key.keycode = OS.find_keycode_from_string(cmd[1])
             key.ctrl_pressed = cmd.size() > 2 and cmd[2]=="ctrl"
+            key.shift_pressed = cmd.size() > 2 and cmd[2]=="shift"
             key.pressed = true
             get_viewport().push_input(key,true)
         elif cmd[0]=="photo":
@@ -120,6 +167,12 @@ READBACK = """
                 "fields":d.fields.map(func(f): return f.text),"tool":d.tool,"local":d.local,"holding":d.grip if d.drag!="" else "","turning":d.start.get("turn",0.0),
                 "handles":d.handles(d.data.selected) if d.data.selected!="" else [],"ghost":xyz(d.preview.global_position) if d.preview.visible else null,
                 "tight":overflow(d,finder),"measured":studio.get_meta("measured",[]),"labels":{"play":d.buttons.play.text,"settle":d.buttons.settle.text,"run":d.buttons.run.text},
+                "eye":{"origin":xyz(d.eye.global_position),"back":xyz(d.eye.global_basis.z)},"tips":finder.tips.text,"tips_end":finder.tips.global_position.x+finder.tips.get_minimum_size().x,
+                "target_px":d.data.objects.filter(func(o): return o.target).map(func(o): return d.flat(d.xyz(o.at))).map(func(p): return [p.x,p.y]).reduce(func(_a,b): return b,null),
+                "own":d.own_fields.map(func(f): return f.text),"own_shown":d.own_fields[0].is_visible_in_tree(),
+                "info":d.info.text,"numbers":d.numbers.text,"near":d.near,"cards":[d.edit_cards[0].visible,d.study_cards[0].visible],
+                "hands":d.hand.filter(func(n): return n.visible).size(),"hand_at":xyz(d.hand[0].global_position),
+                "held":[xyz(d.held.global_position),xyz(d.held.global_basis.get_rotation_quaternion().get_euler())] if d.held.visible else null,
                 "choice":d.buttons.grasp.text if d.buttons.grasp.visible else "",
                 "sees_ghost":get_tree().root.find_children("*","Camera3D",true,false).filter(func(c): return c.cull_mask & d.GHOST_LAYER).size(),
                 "ring":xyz(nodes.placement_ring.global_position) if nodes.has("placement_ring") else null}

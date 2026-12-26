@@ -47,7 +47,7 @@ func refresh(ui: Dictionary) -> void:
         footer.text = ui.message
         if ui.lab.has("bench"):
             title.text = "WorldLab     /     WORKBENCH"
-            tips.text = "SPACE   실행 / 일시정지     N   한 단계     R   정지하고 편집     W / E   이동 / 회전     X   월드 / 로컬     DEL   삭제     CTRL + Z   되돌리기     C   맞바꾸기     M / V   메인 / 보조     1 2 3   RGB / Z / ID     F1   메뉴"
+            tips.text = "SPACE   실행 / 정지     N   한 단계     R   편집으로     W / E   이동 / 회전     X   축     DEL   삭제     CTRL + Z   되돌리기     1 2 3   RGB / Z / ID     우클릭   시점     휠   확대     F   처음 시점     F1   메뉴"
     if ui.get("recording", false):
         footer.text = "REC    SPACE   Run / Pause      N   50 ms      P   Save & exit      R   Retry      ESC   Discard"
     legend.text = ui.view + "     /     " + NAMES[selected]

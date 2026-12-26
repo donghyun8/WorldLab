@@ -29,10 +29,11 @@ from physics.scene_spec import MAX_OBJECTS, ROBOT, SCHEMA, WORKSPACE, canonical,
 from physics.world import Part, Pose
 from robot_mode import Panel
 from sdk import bench_policy
-from sdk.manipulator import RobotSnapshot, pose
+from sdk.manipulator import RobotSnapshot, pose, trajectory
 from sdk.paired_camera import ring_radii, ring_scene
 from sdk.scene_task import check_task, log_run
-from sdk.regrasp import plan, tilted
+from sdk.grip_trace import GripTrace
+from sdk.regrasp import Placed, plan, survey, tilted, used
 from sdk.settle import OVERLAP_M, Fall, inside, mat, opened, parked, settle
 
 EDIT, RUN, FALL = "EDIT_PAUSED", "SIM_RUNNING", "PHYSICS"
@@ -42,7 +43,8 @@ EPISODES = ROOT / "workspace/scene_episodes"
 NAME = re.compile("[A-Za-z0-9_-]{1,40}")
 GAP_M = 0.0001  # a new object starts just above the mat
 HIGHEST_M = 0.25
-NO_RECORD = "기록은 기본 방향에서만 할 수 있어요"
+OWN = "own"  # the choice of a grip placed by hand
+WAIT = "계산 중"
 LINES = 8  # the status box holds this many
 RESTING_M = 0.001  # an object this close to the mat stays on it while it is turned
 SAME_M = 1e-6  # a screen coordinate this close to the stored one is the stored one
@@ -61,6 +63,8 @@ REASONS = {
     "must lie still": "먼저 안착시켜 주세요",
     "no vertical faces": "위에서 잡을 면이 없어요",
     "no room for the fingers": "손가락 넣을 자리가 없어요",
+    "does not span": "벌린 폭보다 넓어요",
+    "nothing between": "손가락 사이에 물체가 없어요",
     "must rest on the bench": "대상이 떠 있어요. 안착하세요",
     "unreachable": "팔이 닿지 않아요",
     "singular": "팔이 닿지 않아요",
@@ -70,9 +74,57 @@ REASONS = {
 }
 
 
+WHY = {"no room for the fingers": "손가락 충돌", "collision during": "경로 충돌", "does not span": "폭 초과",
+       "nothing between": "사이에 물체 없음"}
+
+
+def short(why):
+    """One or two words for a refused grip. Whatever the arm cannot do is out of reach."""
+    return next((v for k, v in WHY.items() if k in why), "안 닿음") if why else ""
+
+
 def explain(error):
     text = str(error)
     return next((v for k, v in REASONS.items() if k in text), text)
+
+
+def told(s):
+    """Key numbers under the graph. Displacement is that of the CoM, seen from the hand."""
+    ends = [f"{name} {s['ends'][k][0]:.1f} mm {s['ends'][k][1]:.1f}°"
+            for k, name in (("close", "닫기"), ("lift", "들기"), ("hold", "유지")) if s["ends"][k]]
+    force = [f"{name} {s[k]:.1f} N" for k, name in (("max_normal_N", "최대"), ("hold_normal_N", "유지 평균"))
+             if s[k] is not None]
+    eta = [] if s["max_eta"] is None else [f"최대 η (들기·유지)   {s['max_eta']:.2f}"]
+    known = [times(s["balance"][k]) for k in ("before", "hold") if k in s["balance"]]
+    if eta and known:
+        eta[0] += "   ·   지지 배수   " + " → ".join(known)
+    return "\n".join(["   ".join(ends), "두 손가락 법선력 합   " + "   ".join(force) if force else "", *eta])
+
+
+def times(part):
+    """Support factor of one instant in words."""
+    if part["support"] is None:
+        return WAIT
+    return f"{part['support']:.0f}배 이상" if part["capped"] else f"{part['support']:.1f}배"
+
+
+def weighed(title, b):
+    """The balance card. What the contacts could carry before the lift, then what the fingers really did."""
+    lines = [f"힘 · 모멘트 평형   ·   {title}"]
+    if not (one := b.get("before")):
+        return "\n".join([*lines, "손가락을 닫으면 계산해요"])
+    lines += [f"무게 {one['weight_N']:.2f} N   ·   쥐는 힘 {one['normal_N']:.1f} N",
+              f"CoM 모멘트   {one['weight_moment_Nm'] * 1000:.1f} mN·m", "",
+              f"들기 직전 지지 배수   {times(one)}"]
+    if one["support"] is not None:
+        lines.append("이 접점 그대로는 못 버텨요" if one["support"] < 1 else "평형이 가능해요. 성공 보장은 아니에요")
+    if b["fewest_contacts"] is not None:
+        lines.append(f"접점   {one['contacts']}개   →   드는 동안 최소 {b['fewest_contacts']}개")
+    if two := b.get("hold"):
+        lines += ["", "유지 끝   손가락에서 빠졌어요"] if not two["contacts"] else [
+            "", f"유지 끝   받치는 힘 {two['up_N']:.2f} N",
+            f"남는 힘 {two['rest_force_N']:.2f} N   ·   모멘트 {two['rest_moment_Nm'] * 1000:.1f} mN·m"]
+    return "\n".join(lines)
 
 
 def yaw_quat(yaw):
@@ -254,6 +306,13 @@ class Workbench(Panel):
         self.env = self.expert = self.run = None
         self.fall = None  # a copy of the layout under gravity
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbench")
+        self.study = False  # grips and how they settle, instead of the editing panels
+        self.scout = ThreadPoolExecutor(max_workers=1, thread_name_prefix="grips")
+        self.search = self.found = self.choice = self.trace = None  # all belong to one layout
+        self.free = False  # the player places the grip instead of choosing one
+        self.own = self.asked = None  # the placed grip, and the question that is still being answered
+        self.tried = []  # placed grips that were run on this layout, in order
+        self.placed = {}  # layout to its geometry, only touched by the background thread
         self.pending = None  # ("check" | "load" | "record", future)
         self.cancelled = False
         self.timing = {}
@@ -295,6 +354,8 @@ class Workbench(Panel):
         self.rebuild |= old is None or old.topology() != stage.topology()
         if old is None or old.sha256 != stage.sha256:
             self.results = {}
+            self.found = self.choice = self.trace = self.own = self.asked = None
+            self.tried = []
         self.fresh(stage)
         self.scene = stage.scene()
         self.listing = self.files()
@@ -330,6 +391,11 @@ class Workbench(Panel):
         return self.models.get(self.controller, (None,))[0]
 
     def label(self):
+        if self.controller == SCRIPT and self.picked():
+            if self.choice != OWN:
+                return f"후보 {self.choice}"
+            grip = self.own["grip"]
+            return f"직접 {self.tried.index(grip) + 1}" if grip in self.tried else "직접 지정"
         return "스크립트" if self.controller == SCRIPT else self.models[self.controller][1].split("   ")[0]
 
     def compare(self):
@@ -348,8 +414,22 @@ class Workbench(Panel):
 
     def runnable(self):
         """A policy starts anywhere. The script needs a side it can reach and hold."""
-        ready = self.stage.robot if self.package() else self.stage.robot and not self.stage.problem
-        return self.editable() and bool(self.spec["task"]) and bool(ready)
+        return self.editable() and bool(self.spec["task"]) and bool(self.stage.robot) and not self.refusal()
+
+    def refusal(self):
+        """Why the chosen controller cannot start here."""
+        if self.package():
+            return "" if self.stage.robot else self.stage.problem
+        row = self.picked()
+        if row is None:
+            return self.stage.problem
+        return row["why"] and ("지정한 파지는 " if self.choice == OWN else "고른 후보는 ") + row["why"]
+
+    def picked(self):
+        """The grip the player chose for the script, None for the usual one."""
+        if self.choice == OWN:
+            return self.own
+        return next((r for r in self.found["rows"] if r["id"] == self.choice), None) if self.choice else None
 
     def ood(self):
         """Outside the trained conditions as far as the package records them. None for the script."""
@@ -376,10 +456,14 @@ class Workbench(Panel):
         if task:
             held = self.held()
             where = task["grasp"] if not held or held["wall"] == task["grasp"] else f"다른 면 {held['width_m'] * 1000:.0f} mm"
+            if self.picked():
+                where = self.label() if self.controller == SCRIPT else "파지 지정"
+                where += f"   {held['width_m'] * 1000:.0f} mm"
             lines.append(f"대상    {task['target']}   {rows[task['target']]['asset']['id']}   ·   {where}")
         else:
             lines.append("대상    없음")
-        if self.stage.problem:
+        row = self.picked()
+        if self.stage.problem and not (row and not row["why"]):
             only = self.package() and self.stage.robot
             lines.append(("스크립트 불가   " if only else "실행 불가   ") + self.stage.problem[:30])
         if self.run and self.run.get("report"):
@@ -404,9 +488,8 @@ class Workbench(Panel):
                 runnable=self.runnable(), falling=self.state == FALL, preroll=bool(self.fall and self.drive),
                 keepable=self.keepable(), fallen=self.stage.fallen, ood=self.ood(),
                 transferable=self.transferable(), retry=self.finished(),
-                recordable=self.editable() and bool(task) and not self.stage.problem and not self.stage.fallen
-                and self.controller == SCRIPT,
-                record_note=NO_RECORD if self.stage.fallen else "",
+                recordable=self.runnable() and self.controller == SCRIPT,
+                study=self.studied() if self.study else None,
                 controllers=[[SCRIPT, "스크립트   정답 위치 사용"], *([k, text] for k, (_, text) in self.models.items())],
                 controller=self.controller, domain=self.current,
                 views={n: self.r.camera_pose(n).godot(engine_camera=True) for n in ("preview", "wrist")},
@@ -431,8 +514,159 @@ class Workbench(Panel):
 
     def held(self):
         """The grip found for a target on another side, None for the registered one."""
-        robot = self.stage.robot
-        return robot and robot.cfg["world"].get("start", {}).get("grip")
+        if row := self.picked():
+            return row["grip"]
+        return self.stage.robot and used(self.stage.robot.cfg)
+
+    # Grips ----------------------------------------------------------------------
+
+    def look(self):
+        """Judge every grip of this layout in the background, once and only while it is watched."""
+        if self.search and self.search[1].done():
+            (sha, future), self.search = self.search, None
+            if sha == self.stage.sha256:
+                try:
+                    self.found = self.listed(future.result())
+                except ValueError as error:
+                    self.found = dict(rows=[], note=explain(error), com=None, hands={}, auto=0)
+        if self.asked and self.asked[1].done():
+            (sha, future), self.asked = self.asked, None
+            if sha == self.stage.sha256:
+                self.answered(future)
+        if self.study and self.state == EDIT and self.found is None and not self.search and self.spec["task"]:
+            self.search = self.stage.sha256, self.scout.submit(survey, deepcopy(self.spec))
+
+    # A grip placed by hand -------------------------------------------------------
+
+    def ask(self, question):
+        """Judge one placed grip in the background. Only the latest question counts."""
+        sha, spec = self.stage.sha256, deepcopy(self.spec)
+
+        def work():
+            if sha not in self.placed:
+                self.placed.clear()
+                self.placed[sha] = Placed(spec)
+            placed = self.placed[sha]
+            want = question if "yaw" in question else placed.struck(*question["ray"], question["heading"])
+            return want and placed.grip(want)
+
+        if self.asked:
+            self.asked[1].cancel()
+        self.asked = sha, self.scout.submit(work)
+
+    def answered(self, future):
+        try:
+            row = future.result()
+        except ValueError as error:  # the target itself cannot be held here
+            self.own, self.notice = None, explain(error)
+            self.choice = None if self.choice == OWN else self.choice
+            return
+        if row is None:  # beside the target
+            return
+        self.own, self.choice = dict(row, why=short(row["why"])), OWN
+        self.notice = (f"직접 지정   /   탈락: {self.own['why']}" if row["why"]
+                       else "직접 지정   /   Space로 이 자리를 잡아요")
+
+    def toggle_free(self):
+        """Between choosing from the list and placing a grip by hand."""
+        self.free, self.choice = not self.free, None
+        if self.free and self.own:
+            self.choice = OWN
+        self.notice = ("직접 지정   /   대상에서 잡을 자리를 누르세요" if self.free
+                       else "파지 분석   /   점을 가리키면 이유, 누르면 그 후보로 실행")
+
+    def strike(self, start, way):
+        """The mouse ray through the target says where to hold it."""
+        start, way = (np.asarray(v, dtype=float) for v in (start, way))
+        if start.shape != (3,) or way.shape != (3,) or not np.isfinite([start, way]).all() or not way.any():
+            raise ValueError("잘못된 위치예요")
+        if not self.spec["task"]:
+            raise ValueError("먼저 작업 대상을 고르세요")
+        self.free = True
+        heading = self.own["want"]["yaw"] if self.own else None
+        self.ask(dict(ray=(tf.godot_to_world(start), tf.godot_to_world(way)), heading=heading))
+
+    def adjust(self, index, value, more=False):
+        """Heading in degrees, height above the mat or distance from the CoM along the face in mm."""
+        if not self.own:
+            raise ValueError("먼저 대상에서 잡을 자리를 누르세요")
+        if type(value) not in (int, float) or not np.isfinite(value) or index not in range(3):
+            raise ValueError("숫자를 넣으세요")
+        want = dict(self.own["want"])
+        key = ("yaw", "height_m", "along_m")[index]
+        new = (radians(value) if index == 0 else value / 1000) + (want[key] if more else 0.0)
+        if index and not abs(new) <= 0.2:
+            raise ValueError("200 mm 안에서 정하세요")
+        if index:
+            want[key] = new
+        else:  # turn about the hand, not about the CoM
+            a, b, d = want["along_m"], want["across_m"], new - want["yaw"]
+            want.update(yaw=atan2(sin(new), cos(new)), along_m=a * cos(d) + b * sin(d),
+                        across_m=b * cos(d) - a * sin(d))
+        # The numbers follow at once, so that several key presses add up.
+        self.own, self.choice = dict(self.own, want=want, why=WAIT), OWN
+        self.ask(want)
+
+    def placing(self):
+        """What the screen needs to draw and edit the placed grip."""
+        row = self.own
+        if not row:
+            return dict(row=None, busy=bool(self.asked))
+        want = row["want"]
+        half_turn = (degrees(want["yaw"]) + 90) % 180 - 90
+        return dict(busy=bool(self.asked), row=dict(
+            why=row["why"], fields=[half_turn, want["height_m"] * 1000, want["along_m"] * 1000],
+            at=tf.world_to_godot(row["tool"]).tolist(), yaw=row["yaw"], width=row["width_m"] * 1000,
+            lever=row["lever_m"] * 1000, open=degrees(row["grip"]["open_rad"]), hand=row["hand"],
+            com=tf.world_to_godot(row["com"]).tolist(), ends=[tf.world_to_godot(e).tolist() for e in row["ends"]]))
+
+    def listed(self, out):
+        rows = [dict(r, why=short(r["why"])) for r in out["rows"]]
+        auto = next((r["id"] for r in rows if not r["why"]), 0)
+        if not self.stage.fallen:
+            auto = 0  # the usual run of an upright target is its registered grasp, not one of these
+        shown = [dict(
+            id=r["id"], at=tf.world_to_godot(r["tool"]).tolist(), yaw=r["yaw"], why=r["why"], wall=r["wall"],
+            width=r["width_m"] * 1000, shift=r["shift_m"] * 1000, lever=r["lever_m"] * 1000, height=r["height_m"] * 1000,
+            along=r["along_m"] * 1000, open=f"{r['grip']['open_rad']:g}") for r in rows]
+        return dict(rows=rows, shown=shown, note="", auto=auto, com=tf.world_to_godot(out["com"]).tolist(),
+                    hands={f"{k:g}": v for k, v in out["hands"].items()})
+
+    def toggle_study(self):
+        if not self.spec["task"] and not self.study:
+            raise ValueError("먼저 작업 대상을 고르세요")
+        self.study = not self.study
+        self.notice = ("파지 분석   /   점을 가리키면 이유, 누르면 그 후보로 실행" if self.study
+                       else "편집 화면")
+
+    def pick_grip(self, index):
+        """The next script run takes exactly this grip. Zero goes back to the usual one."""
+        if index == 0:
+            self.own = self.asked = None
+        elif not self.found or type(index) is not int or index not in [0, *(r["id"] for r in self.found["rows"])]:
+            raise ValueError("후보를 계산하고 있어요")
+        self.choice = index or None
+        self.free = self.free and not index
+        row = self.picked()
+        self.notice = ("기본 파지로 돌아왔어요" if row is None else f"후보 {index}   /   탈락: {row['why']}" if row["why"]
+                       else f"후보 {index}   /   Space로 이 자리를 잡아요")
+
+    def studied(self):
+        found, trace, running = self.found, self.trace, self.state == RUN and self.env and not self.drive
+        out = dict(
+            busy=bool(self.search), note=found["note"] if found else "",
+            choice=self.choice if self.choice and self.choice != OWN else 0,
+            own=self.placing() if self.free else None,
+            auto=found["auto"] if found else 0, rows=found.get("shown", []) if found else [],
+            com=found and found["com"], hands=found["hands"] if found else {}, trace=None)
+        if trace:
+            tick = self.r.tick if running else 0
+            out["trace"] = dict(
+                title=trace.title, rows=trace.rows, marks=[trace.marks[k] for k in ("close", "lift", "hold")],
+                text=told(trace.summary()), pinned=trace.pinned if trace.begin <= tick <= trace.open else None,
+                contacts=[[tf.world_to_godot(p).tolist(), eta] for p, eta, _ in trace.contacts] if running else [],
+                balance=weighed(trace.title, trace.balance()) if running else None)
+        return out
 
     def grip(self):
         """Where the script closes on the target: which choice, out of how many, and both faces."""
@@ -444,8 +678,8 @@ class Workbench(Panel):
         frame, R = frames[task["grasp"]], tf.rotation(row["root_pose"]["quat_xyzw"])
         ends = [R @ [0.0, y, frame["tcp_z_m"]] for y in frame["faces_y_m"]]
         if held := self.held():
-            yaw, half = self.stage.robot.object_yaw[0], held["width_m"] / 2
-            ends = [R @ held["point_m"] + s * half * np.array([-sin(yaw), cos(yaw), 0.0]) for s in (-1, 1)]
+            half = held["width_m"] / 2
+            ends = [R @ (np.array(held["point_m"]) + s * half * np.array(held["axis"])) for s in (-1, 1)]
         return dict(
             index=list(frames).index(task["grasp"]) + 1, count=len(frames),
             shown=bool(held) or (len(frames) > 1 and not self.stage.fallen),
@@ -500,6 +734,10 @@ class Workbench(Panel):
             self.request_run(False)
         elif name == "controller":
             self.choose(*args)
+        elif name == "study":
+            self.toggle_study()
+        elif name == "free" and self.study:
+            self.toggle_free()
         elif name in ("pause", "record") and self.editable():
             self.request_run(name == "record")
         elif name in EDITS:
@@ -892,12 +1130,10 @@ class Workbench(Panel):
         if not self.spec["task"]:
             raise ValueError("먼저 작업 대상을 고르세요")
         package = self.package()
-        if self.stage.problem and not (package and self.stage.robot):
-            raise ValueError("실행 불가: " + self.stage.problem)
+        if problem := self.refusal():
+            raise ValueError("실행 불가: " + problem)
         if package and record:
             raise ValueError("기록은 스크립트로만 할 수 있어요. 조종을 스크립트로 바꾸세요")
-        if record and self.stage.fallen:
-            raise ValueError(NO_RECORD)
         if package:
             try:
                 self.claim(True)
@@ -914,10 +1150,14 @@ class Workbench(Panel):
                 bench_policy.Drive, package, deepcopy(self.spec), self.revision + 1, self.policy))
             return
         self.notice = "전체 경로와 충돌을 확인하고 있어요"
-        self.pending = ("check", self.pool.submit(plan if self.stage.fallen else check_task, deepcopy(self.spec)))
+        row = self.picked()
+        self.pending = ("check", self.pool.submit(plan, deepcopy(self.spec), row and row["grip"])
+                        if row or self.stage.fallen else self.pool.submit(check_task, deepcopy(self.spec)))
 
     def poll(self):
         """Collect finished background work. Called between committed frames only."""
+        self.look()
+        self.weigh()
         if not self.pending or not self.pending[1].done():
             return
         kind, future = self.pending
@@ -954,6 +1194,22 @@ class Workbench(Panel):
             self.release()
             self.notice = "실행 불가: " + explain(error)[:90]
 
+    def weigh(self):
+        """A slice per frame. A run shows one frame every 50 ms, so the picture never waits for it."""
+        if not self.trace or not self.trace.weigh(0.01) or self.state != RUN or not self.env or self.env.done:
+            return
+        now = self.trace.balance()
+        if "hold" not in now and now["before"]["support"] < 1:
+            self.notice = (f"주의   /   지금 접점으로는 무게의 {times(now['before'])}까지만 버텨요."
+                           " 들면 돌거나 놓칠 수 있어요")
+
+    def taken(self):
+        """The grip of the next script run, as PickEnv wants it. A placed one gets its number."""
+        row = self.picked()
+        if self.choice == OWN and row["grip"] not in self.tried:
+            self.tried.append(row["grip"])
+        return row["grip"] if row else self.stage.fallen
+
     def start(self, drive=None):
         from sdk.demonstrate import Expert
         from sdk.pick import PickEnv
@@ -963,11 +1219,13 @@ class Workbench(Panel):
             env = drive.env
             self.expert = self.drive = drive
         else:
-            env = PickEnv(scene=self.spec, regrasp=self.stage.fallen)
+            env = PickEnv(scene=self.spec, regrasp=self.taken())
             env.reset(seed=0)
             self.timing["compile_ms"] = (perf_counter() - start) * 1000
             env.task.keep_contacts = False
             self.expert = Expert(env)
+            self.trace = env.watch = GripTrace(env.r, self.expert.plan)
+            self.trace.title = self.label()
         self.timing["start_ms"] = (perf_counter() - start) * 1000
         self.env = env
         self.compare()
@@ -984,14 +1242,16 @@ class Workbench(Panel):
         self.notice = f"{self.label()} 실행 중   /   Space 일시정지   ·   R 정지하고 편집"
         self.log("start")
 
-    def log(self, event):
+    def log(self, event, cfg=None):
         now = self.current or {}
+        cfg = self.env.r.cfg if self.env else cfg
         extra = dict(domain=now["status"], differences=now["differences"]) if now else {}
-        begun = self.env.r.cfg["world"].get("start") if self.env else None
+        begun = cfg["world"].get("start") if cfg else None
         extra.update(
             ood=self.ood(), start="standing" if not begun else ("fallen" if begun["fallen"] else "raised"),
             script_refusal=self.stage.problem or None, layout_sha256=self.stage.sha256,
-            preroll_ticks=self.env.preroll if self.env else 0, grip=begun and begun.get("grip"),
+            preroll_ticks=self.env.preroll if self.env else 0, grip=used(cfg) if cfg else None,
+            settling=self.trace.summary() if event in ("end", "recorded") and self.trace and not self.drive else None,
         )
         log_run(event=event, controller=self.controller, episode=self.uid, asset_mismatch=now.get("asset"),
                 **extra, file=self.file, timing_ms=self.timing, **{k: v for k, v in self.run.items() if v is not None})
@@ -1027,6 +1287,8 @@ class Workbench(Panel):
             self.score("성공" if won else "실패 " + info["reason"])
             self.notice = (self.label() + "   " + ("배치 성공" if won else "배치 실패   " + info["reason"])
                            + "   /   조종을 바꿔 다시 실행   ·   R 편집")
+            if self.trace:
+                self.trace.weigh()  # normally long known
             self.log("end")
 
     def score(self, text):
@@ -1036,7 +1298,8 @@ class Workbench(Panel):
     def start_recording(self):
         view = self.camera
         player = Playback(self.stage)
-        spec = deepcopy(self.spec)
+        spec, regrasp = deepcopy(self.spec), self.taken()
+        self.trace, seen = None, []
         self.timing.pop("compile_ms", None)
         self.fresh(player)
         self.state, self.paused, self.run = RUN, True, None
@@ -1045,25 +1308,34 @@ class Workbench(Panel):
         def watch(env):
             if self.cancelled:
                 raise InterruptedError("discarded")
+            if not seen:
+                seen.append(GripTrace(env.r, list(trajectory(env.r))))
+                env.watch = seen[0]
             player.frame = {c: env.r.observe(c) for c in ("preview", "wrist")}
 
         def work():
             from sdk.episodes import record
 
-            return record(self.episodes, scene=spec, camera=view, watch=watch)
+            path = record(self.episodes, scene=spec, regrasp=regrasp, camera=view, watch=watch)
+            seen[0].weigh()
+            return path, seen[0]
 
         self.pending = ("record", self.pool.submit(work))
 
-    def recorded(self, path):
+    def recorded(self, result):
         import json
 
+        path, trace = result
         meta = json.loads((path / "episode.json").read_bytes())
         self.run = {"reason": meta["reason"], "report": meta["outcome"], "path": path.as_posix(),
                     "scene_sha256": meta["scene"]["world"]["scene_sha256"], "steps": meta["steps"]}
         self.show(self.stage)
-        self.state = EDIT
+        self.state, self.trace = EDIT, trace
+        trace.title = self.label()
         self.notice = f"기록 완료   {meta['reason']}   /   {path.parent.name[:12]}"
-        self.log("recorded")
+        if meta["reason"] != "placed":
+            self.notice += "   /   실패한 시도라 학습용 내보내기에서는 빠져요"
+        self.log("recorded", meta["scene"])
 
     def stop(self):
         """Back to the layout before the run. A finished pose never becomes a layout."""
@@ -1088,6 +1360,7 @@ class Workbench(Panel):
         self.cancelled = True
         self.abandon()
         self.pool.shutdown(wait=True, cancel_futures=True)
+        self.scout.shutdown(wait=True, cancel_futures=True)
         if self.drive:
             self.drive.close()
         elif self.env:
@@ -1100,6 +1373,6 @@ EDITS = {
     "move": Workbench.move, "turn": Workbench.turn, "lift": Workbench.lift,
     "target": Workbench.target, "grasp": Workbench.next_grasp, "settle": Workbench.drop,
     "place": Workbench.place, "spin": Workbench.spin, "field": Workbench.field,
-    "undo": Workbench.undo, "redo": Workbench.redo,
+    "grip": Workbench.pick_grip, "strike": Workbench.strike, "adjust": Workbench.adjust, "undo": Workbench.undo, "redo": Workbench.redo,
     "new": Workbench.new, "open": Workbench.open, "save": Workbench.save,
 }

@@ -1,7 +1,7 @@
 {
   "physics": {
-    "paths": ["physics/", "scenes/", "assets/", "core/scene.py", "sdk/manipulator.py", "sdk/grasp", "sdk/scene_task.py", "sdk/regrasp.py", "sdk/settle.py", "sdk/workbench.py", "sdk/physical", "tools/as0", "tools/usd/", "tools/w1/", "tools/asset_pipeline.py", "verify_grasp.py", "verify_physics.py", "robot_mode.py", "physical_mode.py"],
-    "tests": ["test_manipulator", "test_physical", "test_usd_block", "test_as01", "test_as02", "test_as03", "test_w1", "test_w12", "test_w13", "test_w14", "test_w15", "test_w16", "test_w17", "test_episodes", "test_build"],
+    "paths": ["physics/", "scenes/", "assets/", "core/scene.py", "sdk/manipulator.py", "sdk/grasp", "sdk/scene_task.py", "sdk/regrasp.py", "sdk/grip_trace.py", "sdk/equilibrium.py", "sdk/settle.py", "sdk/workbench.py", "sdk/physical", "tools/as0", "tools/usd/", "tools/w1/", "tools/asset_pipeline.py", "verify_grasp.py", "verify_physics.py", "robot_mode.py", "physical_mode.py"],
+    "tests": ["test_manipulator", "test_physical", "test_usd_block", "test_as01", "test_as02", "test_as03", "test_w1", "test_w12", "test_w13", "test_w14", "test_w15", "test_w16", "test_w17", "test_w18", "test_w19", "test_w110", "test_episodes", "test_build"],
     "frozen": true
   },
   "sensors": {
@@ -10,11 +10,11 @@
   },
   "game": {
     "paths": ["godot/", "studio.py", "build_mode.py", "robot_lab.py", "sdk/bench_policy.py", "sdk/panel.py", "sdk/manual.py", "sdk/inventory_panel.py", "sdk/model_panel.py"],
-    "tests": ["test_w12", "test_w13", "test_w14", "test_w15", "test_w16", "test_w17", "test_studio", "test_build", "test_a2", "test_b_ui", "test_c", "test_paired_camera", "test_physical", "test_manipulator"]
+    "tests": ["test_w12", "test_w13", "test_w14", "test_w15", "test_w16", "test_w17", "test_w18", "test_w19", "test_w110", "test_studio", "test_build", "test_a2", "test_b_ui", "test_c", "test_paired_camera", "test_physical", "test_manipulator"]
   },
   "episodes": {
     "paths": ["sdk/pick.py", "sdk/regrasp.py", "sdk/settle.py", "sdk/layout.py", "sdk/episode", "sdk/demonstrate.py", "sdk/robot_episode.py", "sdk/paired_camera.py", "sdk/rgb_pair_io.py", "sdk/bc_features.py", "export_episodes.py", "examples/"],
-    "tests": ["test_w12", "test_w13", "test_w14", "test_w15", "test_w16", "test_w17", "test_episodes", "test_state_bc", "test_d2", "test_d3", "test_paired_camera", "test_a2"]
+    "tests": ["test_w12", "test_w13", "test_w14", "test_w15", "test_w16", "test_w17", "test_w18", "test_w19", "test_w110", "test_episodes", "test_state_bc", "test_d2", "test_d3", "test_paired_camera", "test_a2"]
   },
   "policy": {
     "paths": ["experiments/", "sdk/domain_diff.py", "sdk/policy_package.py", "sdk/act_adapter.py", "sdk/reinforcement.py", "tools/migrate_act.py", "tools/phase_b"],

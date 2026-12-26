@@ -16,6 +16,7 @@ from sdk.demonstrate import Expert
 from sdk.episode_io import inventory, read_episode
 from sdk.layout import Patch
 from sdk.pick import PickEnv, Reset
+from sdk.regrasp import used
 from sdk.rgb_pair_io import CAMERAS, PAIR, Buffer, storage_bytes
 from sdk.robot_episode import boundary, camera_request
 from sensors.camera import digest
@@ -64,7 +65,9 @@ def transition(env, i, label, action, phase, result):
 def layout(meta):
     """PickEnv arguments that reopen a recorded layout, a frozen profile or a saved scene."""
     if "world" in meta["scene"]:
-        return {"scene": meta["scene"]["world"]["spec"]}
+        scene = {"scene": meta["scene"]["world"]["spec"]}
+        grip = used(meta["scene"])  # stored with every grip that is not the registered one
+        return dict(scene, regrasp=grip) if grip else scene
     kind = Patch if "half_width_m" in meta["profile"] else Reset
     return {"profile": kind(**meta["profile"])}
 
@@ -176,11 +179,12 @@ def record(
     teleop_ram_mib=0,
     progress=None,
     scene=None,
+    regrasp=False,
     watch=None,
 ):
     """One run. Operator is a context manager returning a tick-sampled callable.
 
-    A saved scene replaces the profile. watch(env) sees every observation boundary and
+    A saved scene replaces the profile, regrasp is that of PickEnv. watch(env) sees every observation boundary and
     may raise to discard the run.
     """
     from contextlib import nullcontext
@@ -212,6 +216,7 @@ def record(
     with PickEnv(
         profile=profile,
         scene=scene,
+        regrasp=regrasp,
         partial=partial,
         chunk=chunk,
         horizon=horizon,

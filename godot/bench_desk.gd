@@ -13,6 +13,8 @@ const RING = 0.88
 const GRAB = 9.0
 const STEP = 0.005
 const STEP_DEG = 5.0
+const CLOSE = 0.21  # m from the studied object, the direction stays that of the main view
+const APPROACH = 0.012
 const GHOST_LAYER = 1 << 19  # only the editing camera draws it, never a sensor
 var finder
 var app
@@ -49,6 +51,22 @@ var corners := PackedVector3Array()
 var fields: Array[LineEdit] = []
 var shown_fields := ["","","","","",""]
 var known_files = null
+var edit_cards: Array[Panel] = []
+var study_cards: Array[Panel] = []
+var info := Label.new()
+var numbers := Label.new()
+var curve_title := Label.new()
+var curve := Control.new()
+var near := 0  # grip under the mouse
+var stack: Array = []  # all grips drawn at that spot
+var hand: Array[MeshInstance3D] = []  # one gripper, only for the grip being looked at
+var view := {"turn":0.0,"lean":0.0,"zoom":[1.0,1.0],"shift":Vector3.ZERO}  # what the player added to the fixed view
+var moving_view := 0  # mouse button that turns or slides the view
+var own_fields: Array[LineEdit] = []
+var shown_own := ["","",""]
+var own_labels: Array[Label] = []
+var held := MeshInstance3D.new()  # the object as it lay in the hand before closing
+var glass := StandardMaterial3D.new()
 
 func setup(owner_finder, studio, initial: Dictionary) -> void:
     finder = owner_finder
@@ -60,6 +78,8 @@ func setup(owner_finder, studio, initial: Dictionary) -> void:
     eye.fov = host.preview.fov
     host.add_child(eye)
     eye.current = true
+    view = app.get_meta("bench_view",view)  # an edit builds this desk again
+    app.set_meta("bench_view",view)
     var tint := StandardMaterial3D.new()
     tint.albedo_color = Color(PICK,0.5)
     tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -71,6 +91,12 @@ func setup(owner_finder, studio, initial: Dictionary) -> void:
     preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     preview.visible = false
     host.add_child(preview)
+    glass = tint.duplicate()
+    for i in 3:
+        hand.append(veil(host,glass))
+    var before := tint.duplicate()
+    before.albedo_color = Color(0.45,0.85,1.0,0.3)
+    held = veil(host,before)
     data = initial
     var left := card(Rect2(40,447,423,390))
     app.label(left,scene_title,"",20,15,20,app.PAPER)
@@ -117,7 +143,41 @@ func setup(owner_finder, studio, initial: Dictionary) -> void:
     item(low,"retry","다시 실행",Rect2(172,170,140,44),func(): send(["retry"]))
     item(low,"record","기록 실행",Rect2(20,222,140,44),func(): send(["cancel"] if data.recording else ["record"]))
     item(low,"desk","로봇 조작 열기",Rect2(172,222,140,44),func(): send(["desk"]))
+    edit_cards = [left,right]
+    study(initial)
     refresh(initial)
+
+func veil(host: Node, material: Material) -> MeshInstance3D:
+    var node := MeshInstance3D.new()
+    node.material_override = material
+    node.layers = GHOST_LAYER
+    node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    node.visible = false
+    host.add_child(node)
+    return node
+
+func study(_initial: Dictionary) -> void:
+    # Same places as the editing cards, which are not needed while grips are studied.
+    var graph := card(Rect2(40,447,423,390))
+    app.label(graph,curve_title,"",20,13,18,app.PAPER)
+    curve.position = Vector2(20,44)
+    curve.size = Vector2(383,252)
+    curve.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    curve.draw.connect(plot)
+    graph.add_child(curve)
+    app.label(graph,numbers,"",20,304,15,app.PAPER)
+    var about := card(Rect2(1548,345,332,300))
+    app.label(about,info,"",20,15,17,app.PAPER)
+    item(about,"free","",Rect2(20,246,140,40),func(): send(["free"]))
+    item(about,"usual","기본 파지로",Rect2(172,246,140,40),func(): send(["grip",0]))
+    for i in 3:
+        var name := Label.new()
+        own_labels.append(name)
+        app.label(about,name,["손 방향 °","높이 mm","CoM에서 mm"][i],24+100*i,180,14,app.MUTED)
+        entry(about,own_fields,Rect2(20+100*i,200,92,34),func(): typed_own(i))
+    study_cards = [graph,about]
+    var key := card(Rect2(1278,864,214,56))
+    item(key,"study","",Rect2(0,0,214,56),func(): send(["study"]))
 
 func card(bounds: Rect2) -> Panel:
     var panel := Panel.new()
@@ -136,9 +196,12 @@ func item(parent: Panel, key: String, text: String, bounds: Rect2, action: Calla
 
 func number(parent: Panel, i: int, bounds: Rect2) -> void:
     app.label(parent,Label.new(),["X mm","Y mm","높이 mm","Roll °","Pitch °","Yaw °"][i],int(bounds.position.x)+4,int(bounds.position.y),14,app.MUTED)
+    entry(parent,fields,Rect2(bounds.position+Vector2(0,20),Vector2(bounds.size.x,34)),func(): typed(i))
+
+func entry(parent: Panel, list: Array[LineEdit], bounds: Rect2, done: Callable) -> void:
     var line := LineEdit.new()
-    line.position = bounds.position+Vector2(0,20)
-    line.size = Vector2(bounds.size.x,34)
+    line.position = bounds.position
+    line.size = bounds.size
     line.max_length = 9
     line.select_all_on_focus = true
     line.context_menu_enabled = false
@@ -149,9 +212,19 @@ func number(parent: Panel, i: int, bounds: Rect2) -> void:
     line.add_theme_stylebox_override("normal",back)
     line.add_theme_stylebox_override("read_only",back)
     line.text_submitted.connect(func(_text): line.release_focus())
-    line.focus_exited.connect(func(): typed(i))
+    line.focus_exited.connect(done)
     parent.add_child(line)
-    fields.append(line)
+    list.append(line)
+
+func typed_own(i: int) -> void:
+    var text := own_fields[i].text.strip_edges()
+    if text != shown_own[i] and text.is_valid_float() and data.editable and placed() != null:
+        send(["adjust",i,text.to_float()])
+    own_fields[i].text = shown_own[i]
+
+func placed():
+    # The grip put down by hand, null when there is none.
+    return null if data.study == null or data.study.own == null else data.study.own.row
 
 func typed(i: int) -> void:
     var text := fields[i].text.strip_edges()
@@ -160,7 +233,7 @@ func typed(i: int) -> void:
     fields[i].text = shown_fields[i]
 
 func typing() -> LineEdit:
-    for line in fields:
+    for line in fields+own_fields:
         if line.has_focus():
             return line
     return null
@@ -203,7 +276,6 @@ func controllers() -> void:
     difference.text = ""
     if data.controller == "script":
         status_line.text = "정답 위치로 경로를 계산해요"
-        difference.text = data.record_note
         return
     if data.domain == null:
         status_line.text = "실행할 수 있는 배치가 아니에요"
@@ -268,6 +340,8 @@ func flush_events() -> void:
 
 func cancel() -> void:
     drag = ""
+    near = 0
+    stack = []
     hover = ""
     grip = ""
     preview.visible = false
@@ -299,7 +373,13 @@ func refresh(ui: Dictionary) -> void:
         for i in files.item_count:
             if files.get_item_text(i) == data.file:
                 files.select(i)
-    eye.global_transform = finder.get_parent().pose(data.views[data.main_camera])
+    look()
+    for panel in edit_cards:
+        panel.visible = data.study == null
+    for panel in study_cards:
+        panel.visible = data.study != null
+    buttons.study.text = "편집으로  G" if data.study != null else "파지 분석  G"
+    enable("study",data.study != null or data.goal != null)
     app.robot_buttons(data)
     scene_title.text = (data.file if not data.file.is_empty() else "저장 전")+("   *" if data.dirty else "")
     count.text = "물체   %d / 8" % data.objects.size()
@@ -361,7 +441,286 @@ func refresh(ui: Dictionary) -> void:
     else:
         guide.text = "물체를 고르고 핸들을 드래그하세요.\nCtrl   5 mm · 5° 단위로 움직이기"
     guide.modulate = PICK if not on else Color.WHITE
+    if data.study != null:
+        tell()
     queue_redraw()
+
+func look() -> void:
+    # The fixed view plus what the player turned, zoomed and slid. Sensors have their own cameras.
+    var base: Transform3D = finder.get_parent().pose(data.views[data.main_camera])
+    var close: bool = data.study != null
+    if data.main_camera == "wrist":
+        eye.global_transform = base
+        return
+    var zoom: float = view.zoom[1 if close else 0]
+    var untouched: bool = view.turn == 0.0 and view.lean == 0.0 and zoom == 1.0 and view.shift == Vector3.ZERO
+    # The point that keeps its place on the screen: in front of the arm, or the studied object.
+    var middle: Vector3 = finder.get_parent().nodes.link0.global_position+WORLD[0]*0.2
+    middle.y = data.table
+    var away: Vector3 = base.basis.inverse()*(base.origin-middle)
+    if close:
+        away = Vector3(0,0,CLOSE)
+        for row in data.objects:
+            if row.target:
+                middle = finder.get_parent().nodes[row.id].global_position
+    if untouched and not close:
+        eye.global_transform = base
+        return
+    var turned := Basis(Vector3.UP,view.turn)*base.basis*Basis(Vector3.RIGHT,view.lean)
+    var at: Vector3 = middle+view.shift+turned*away*zoom
+    at.y = maxf(at.y,data.table+0.01)  # never under the bench
+    eye.global_transform = Transform3D(turned,at)
+
+func steer(e: InputEventMouse) -> bool:
+    # Right drag turns, middle drag slides, the wheel zooms. True when the event is used up.
+    if data.is_empty() or data.main_camera == "wrist":
+        moving_view = 0
+        return false
+    if e is InputEventMouseButton:
+        if e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+            if not e.pressed or covered(e.position) or not drag.is_empty():
+                return false
+            var k := 1 if data.study != null else 0
+            var step := 0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0/0.9
+            view.zoom[k] = clampf(view.zoom[k]*step,0.3,2.5)
+        elif e.button_index in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_MIDDLE]:
+            if e.pressed and drag.is_empty() and not covered(e.position):
+                moving_view = e.button_index
+                last_mouse = e.position
+                return true
+            var used: bool = moving_view == e.button_index
+            if used and not e.pressed:
+                moving_view = 0
+            return used
+        else:
+            return false
+    elif moving_view != 0:
+        var mask := MOUSE_BUTTON_MASK_RIGHT if moving_view == MOUSE_BUTTON_RIGHT else MOUSE_BUTTON_MASK_MIDDLE
+        if not e.button_mask & mask:
+            moving_view = 0  # let go outside the window
+            return false
+        var d: Vector2 = e.position-last_mouse
+        last_mouse = e.position
+        if moving_view == MOUSE_BUTTON_RIGHT:
+            view.turn = wrapf(view.turn-deg_to_rad(d.x*0.3),-PI,PI)
+            var now := asin(clampf(finder.get_parent().pose(data.views.preview).basis.z.y,-1.0,1.0))
+            view.lean = now-clampf(now-view.lean+deg_to_rad(d.y*0.3),deg_to_rad(4),deg_to_rad(88))
+        else:
+            var at := eye.global_position-eye.global_basis.z*0.3
+            for row in data.objects:
+                if row.target:
+                    at = xyz(row.at)
+            var size := reach(at)/REACH
+            view.shift = (view.shift+(eye.global_basis.y*d.y-eye.global_basis.x*d.x)*size).limit_length(0.5)
+    else:
+        return false
+    look()
+    queue_redraw()
+    return true
+
+func covered(mouse: Vector2) -> bool:
+    if mouse.y > 945 or Rect2(40,38,423,395).has_point(mouse) or Rect2(1548,38,332,291).has_point(mouse):
+        return true
+    for panel in panels:
+        if panel.visible and panel.get_global_rect().has_point(mouse):
+            return true
+    return false
+
+func _process(_delta: float) -> void:
+    # After the poses of this frame. Both ghosts and the close view follow what is drawn.
+    for node in hand:
+        node.visible = false
+    held.visible = false
+    if data.is_empty() or data.study == null or data.main_camera == "wrist":
+        return
+    var nodes: Dictionary = finder.get_parent().nodes
+    for row in data.objects:
+        if row.target:
+            look()
+            var trace = data.study.trace
+            if trace != null and trace.pinned != null:
+                var host = finder.get_parent()
+                held.mesh = nodes[row.id].mesh
+                held.global_transform = nodes.link5.global_transform*host.pose(trace.pinned.hand).affine_inverse()*host.pose(trace.pinned.object)
+                held.visible = true
+    var grip_row = looked()
+    if grip_row != null and data.editable:
+        var base := Transform3D(Basis(Vector3.UP,grip_row.yaw),xyz(grip_row.at))
+        glass.albedo_color = Color(BAD if grip_row.why else PICK,0.42)
+        for i in 3:
+            var id: String = ["link5","link6","link7"][i]
+            var poses: Dictionary = grip_row.hand if grip_row.has("hand") else data.study.hands[grip_row.open]
+            hand[i].mesh = nodes[id].mesh
+            hand[i].global_transform = base*finder.get_parent().pose(poses[id])
+            hand[i].visible = true
+    queue_redraw()
+
+func looked():
+    # The grip under the mouse, else the chosen one, else the one a run would take.
+    if data.study.own != null:
+        return placed()
+    for id in [near,int(data.study.choice),int(data.study.auto)]:
+        for row in data.study.rows:
+            if id > 0 and int(row.id) == id:
+                return row
+    return null
+
+func tell_own() -> void:
+    var s: Dictionary = data.study
+    var row = placed()
+    if row == null:
+        info.text = "직접 지정\n\n"+("계산 중" if s.own.busy else "대상에서 잡을 자리를 누르세요.\n옆면은 그 면에 맞춰 닫고\n윗면은 지금 손 방향으로 닫아요.")
+    else:
+        var verdict: String = "통과   Space로 실행" if row.why.is_empty() else (row.why if row.why == "계산 중" else "탈락   "+row.why)
+        info.text = "\n".join(["직접 지정",verdict,"폭 %.1f mm   ·   벌림 %.0f°" % [row.width,row.open],
+            "레버암 (수평)   %.1f mm" % row.lever,"← → 방향   ↑ ↓ 높이   Shift ← → 옆"])
+    for i in 3:
+        shown_own[i] = "" if row == null else "%.1f" % (snappedf(row.fields[i],0.1)+0.0)
+        own_fields[i].editable = data.editable and row != null
+        own_fields[i].modulate.a = 1.0 if own_fields[i].editable else 0.45
+        if not own_fields[i].has_focus():
+            own_fields[i].text = shown_own[i]
+    enable("usual",data.editable and row != null)
+
+func tell() -> void:
+    var s: Dictionary = data.study
+    var by_hand: bool = s.own != null
+    # Nothing can be placed during a run, so its forces take this card.
+    var weighing: bool = s.trace != null and s.trace.balance != null
+    for node in own_fields+own_labels:
+        node.visible = by_hand and not weighing
+    for key in ["free","usual"]:
+        buttons[key].visible = not weighing
+    buttons.free.text = "후보 보기" if by_hand else "직접 지정"
+    enable("free",data.editable)
+    tell_graph()
+    if weighing:
+        info.text = s.trace.balance
+        fit(info,17,292)
+        return
+    if by_hand:
+        tell_own()
+        fit(info,17,292)
+        return
+    var good: int = s.rows.filter(func(r): return r.why.is_empty()).size()
+    var lines := PackedStringArray(["후보 계산 중" if s.busy else (s.note if not s.note.is_empty() else "후보 %d곳   ·   통과 %d" % [s.rows.size(),good])])
+    var row = looked()
+    if row != null:
+        var tag := "   ·   선택" if int(row.id) == int(s.choice) else ("   ·   기본" if int(row.id) == int(s.auto) else "")
+        var more := "" if near == 0 or stack.size() < 2 else "겹친 후보 %d곳, 누를 때마다 다음" % stack.size()
+        lines.append_array([more,"후보 %d%s" % [row.id,tag],"통과" if row.why.is_empty() else "탈락   "+row.why,
+            "폭 %.0f mm   ·   면 중앙에서 %+.0f mm" % [row.width,row.shift],
+            "잡는 높이   %.0f mm" % row.height,
+            "레버암 (수평)   %.1f mm" % row.lever,"그중 면 방향   %.1f mm" % row.along])
+    elif not s.busy and s.note.is_empty():
+        lines.append_array(["","점을 가리키면 그리퍼와 이유,","누르면 그 후보로 실행해요."])
+    info.text = "\n".join(lines)
+    enable("usual",data.editable and s.choice > 0)
+    fit(info,17,292)
+
+func tell_graph() -> void:
+    var t = data.study.trace
+    curve_title.text = "손안에서 움직인 양" + ("" if t == null else "   ·   "+t.title)
+    numbers.text = "스크립트로 실행하면 여기에 그려져요." if t == null else t.text
+    fit(numbers,15,392)
+    curve.queue_redraw()
+
+func heat(eta: float) -> Color:
+    return PICK.lerp(OBJECT,eta/0.7) if eta < 0.7 else OBJECT.lerp(BAD,(eta-0.7)/0.3)
+
+func plot() -> void:
+    # Three strips over one time axis. Never two scales in one strip.
+    if data.is_empty() or data.study == null:
+        return
+    var t = data.study.trace
+    var names := ["이동 mm   물체 CoM, 손(TCP) 좌표","회전 °   손 기준","η   마찰 콘 활용률, 1.0 = 슬립 임계"]
+    var wide := curve.size.x
+    for k in 3:
+        var top := 84.0*k
+        var box := Rect2(0,top+20,wide,58)
+        curve.draw_rect(box,Color("081a27"))
+        curve.draw_string(app.font,Vector2(0,top+14),names[k],HORIZONTAL_ALIGNMENT_LEFT,-1,14,app.MUTED)
+        if t == null:
+            continue
+        var high := 1.0
+        if k < 2:
+            for row in t.rows:
+                high = maxf(high,row[k+1])
+            high = [1.0,2.0,5.0,10.0,20.0,50.0,100.0,200.0,500.0,1000.0].filter(func(v): return v >= high or v == 1000.0)[0]
+        curve.draw_string(app.font,Vector2(wide-60,top+14),"%.0f" % high,HORIZONTAL_ALIGNMENT_RIGHT,60,14,app.MUTED)
+        var last := 0.0
+        for i in 3:
+            var x: float = wide*t.marks[i]/t.marks[2]
+            if i < 2:
+                curve.draw_line(Vector2(x,box.position.y),Vector2(x,box.end.y),Color(app.PAPER,0.45),1)
+            if k == 0:
+                curve.draw_string(app.font,Vector2(last+5,box.position.y+14),["닫기","들기","유지"][i],HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color(app.PAPER,0.6))
+            last = x
+        var line := PackedVector2Array()
+        for row in t.rows:
+            if row[k+1] == null:
+                if line.size() > 1:
+                    curve.draw_polyline(line,PICK,2,true)
+                line = PackedVector2Array()
+                continue
+            line.append(Vector2(wide*row[0]/t.marks[2],box.end.y-3-(box.size.y-8)*minf(row[k+1]/high,1.0)))
+        if line.size() > 1:
+            curve.draw_polyline(line,OBJECT if k == 2 else PICK,2,true)
+
+func aim(mouse: Vector2) -> Array:
+    # Every grip drawn at the marker nearest to the mouse, the ones that pass first.
+    for panel in panels:
+        if panel.visible and panel.get_global_rect().has_point(mouse):
+            return []
+    var best := 11.0
+    var spot := Vector2.ZERO
+    for row in data.study.rows:
+        var d := flat(xyz(row.at)).distance_to(mouse)
+        if d < best:
+            best = d
+            spot = flat(xyz(row.at))
+    if best == 11.0:
+        return []
+    var here: Array = data.study.rows.filter(func(r): return flat(xyz(r.at)).distance_to(spot) < 3.0)
+    var good := here.filter(func(r): return r.why.is_empty())
+    return (good+here.filter(func(r): return not r.why.is_empty())).map(func(r): return int(r.id))
+
+func draw_study() -> void:
+    var s: Dictionary = data.study
+    if s.trace != null:
+        for c in s.trace.contacts:
+            draw_circle(flat(xyz(c[0])),8,Color(0,0,0,0.55))
+            draw_circle(flat(xyz(c[0])),6,heat(c[1]))
+    if not data.editable:
+        return
+    var active = looked()
+    if s.own != null and active != null:
+        # Where both pads touch, and the way they close.
+        var color := PICK if active.why.is_empty() else (OBJECT if active.why == "계산 중" else BAD)
+        var a := flat(xyz(active.ends[0]))
+        var b := flat(xyz(active.ends[1]))
+        var out := (a-b).normalized()*22
+        draw_line(a,b,Color(color,0.6),2,true)
+        for end in [[a,out],[b,-out]]:
+            draw_line(end[0]+end[1],end[0],color,4,true)
+            draw_circle(end[0],5,color)
+    for row in [] if s.own != null else s.rows:
+        var at := xyz(row.at)
+        var color: Color = PICK if row.why.is_empty() else BAD
+        var strong: bool = active != null and row.id == active.id
+        draw_line(flat(at),flat(at+Vector3.UP*APPROACH),Color(color,0.95 if strong else 0.35),3 if strong else 1.2,true)
+        draw_circle(flat(at),6.5 if strong else 3.2,Color(color,1.0 if strong else 0.8))
+        if int(row.id) == int(s.choice):
+            draw_arc(flat(at),10,0,TAU,24,Color.WHITE,2,true)
+    var com = active.com if active != null and s.own != null else s.com
+    if active != null and com != null:
+        var a := flat(xyz(active.at))
+        var b := flat(xyz(com))
+        draw_line(a,b,OBJECT,3,true)
+        draw_circle(b,7,Color.WHITE)
+        draw_circle(b,4.5,Color("102534"))
+        draw_string(app.font,b+Vector2(12,22),"CoM",HORIZONTAL_ALIGNMENT_LEFT,-1,16,Color.WHITE)
+        draw_string(app.font,a+Vector2(14,-14),"%.1f mm" % active.lever,HORIZONTAL_ALIGNMENT_LEFT,-1,20,OBJECT)
 
 func xyz(v: Array) -> Vector3:
     return Vector3(v[0],v[1],v[2])
@@ -570,9 +929,24 @@ func drop() -> void:
 func shortcut(e: InputEventKey) -> bool:
     if not drag.is_empty() or typing():
         return true
+    if e.pressed and data.study != null and placed() != null and data.editable and e.keycode in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
+        var way := 1.0 if e.keycode in [KEY_LEFT,KEY_UP] else -1.0
+        if e.keycode in [KEY_UP,KEY_DOWN]:
+            send(["adjust",1,way,true])
+        else:
+            send(["adjust",2,-way,true] if e.shift_pressed else ["adjust",0,way*STEP_DEG,true])
+        return true
     if not e.pressed or e.echo:
         return false
-    if e.ctrl_pressed and e.keycode in [KEY_Z,KEY_Y]:
+    if e.keycode == KEY_F:
+        view.merge({"turn":0.0,"lean":0.0,"zoom":[1.0,1.0],"shift":Vector3.ZERO},true)
+        look()
+        queue_redraw()
+    elif e.keycode == KEY_G:
+        send(["study"])
+    elif data.study != null and (e.ctrl_pressed or e.keycode in [KEY_W,KEY_E,KEY_X,KEY_DELETE]):
+        pass  # the layout stays as it is while its grips are studied
+    elif e.ctrl_pressed and e.keycode in [KEY_Z,KEY_Y]:
         send(["redo"] if e.keycode == KEY_Y or e.shift_pressed else ["undo"])
     elif e.keycode == KEY_W:
         choose_tool("move")
@@ -591,7 +965,31 @@ func handle(e: InputEvent) -> bool:
         return shortcut(e)
     if e is InputEventMouseButton and e.pressed and typing() and not typing().get_global_rect().has_point(e.position):
         typing().release_focus()
+    if e is InputEventMouse and steer(e):
+        get_viewport().set_input_as_handled()
+        return true
     if not e is InputEventMouse or not data.editable or data.main_camera == "wrist":
+        return false
+    if data.study != null and data.study.own != null:
+        if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and not covered(e.position):
+            var from := eye.project_ray_origin(e.position)
+            var way := eye.project_ray_normal(e.position)
+            send(["strike",[from.x,from.y,from.z],[way.x,way.y,way.z]])
+            get_viewport().set_input_as_handled()
+            return true
+        return false
+    if data.study != null:
+        stack = aim(e.position)
+        var at := stack.find(int(data.study.choice))
+        near = 0 if stack.is_empty() else stack[maxi(at,0)]
+        var pressed: bool = near > 0 and data.editable and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT
+        if pressed:
+            near = stack[(at+1)%stack.size()]  # pressing the same spot again goes on to the next grip there
+        tell()
+        if pressed:
+            send(["grip",near])
+            get_viewport().set_input_as_handled()
+            return true
         return false
     if drag.is_empty():
         grip = pick(e.position)
@@ -625,7 +1023,12 @@ func circle(center: Vector3, r: float, color: Color, width: float) -> void:
     draw_polyline(points,color,width,true)
 
 func _draw() -> void:
-    if data.is_empty() or data.main_camera == "wrist" or not data.editable or app.menu.visible:
+    if data.is_empty() or data.main_camera == "wrist" or app.menu.visible:
+        return
+    if data.study != null:
+        draw_study()
+        return
+    if not data.editable:
         return
     for row in data.objects:
         var at := xyz(row.at)

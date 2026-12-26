@@ -324,11 +324,9 @@ def test_bench_runs_the_script_on_another_side(ui, run_log):  # noqa: F811
     ui.show(Stage(spec).check())
     lab = ui.hud()["lab"]
     assert ui.stage.fallen and not ui.stage.problem and lab["runnable"]
-    assert not lab["recordable"] and "기본 방향" in lab["record_note"] and not lab["transferable"]
+    assert lab["recordable"] and not lab["transferable"]
     ends = np.array(lab["grip"]["faces"])
     assert lab["grip"]["shown"] and np.linalg.norm(ends[0] - ends[1]) == pytest.approx(0.01, abs=1e-6)
-    ui.handle("record")
-    assert "기본 방향" in ui.notice and not ui.busy and ui.state == EDIT
     seen = []
     for cmd in ("pause", ["retry"]):
         ui.command(cmd)
@@ -344,7 +342,7 @@ def test_bench_runs_the_script_on_another_side(ui, run_log):  # noqa: F811
         assert row["start"] == "fallen" and row["script_refusal"] is None and row["grip"]["wall"] == "negative_wall"
     ui.show(Stage(layout("as01_u")).check())
     lab = ui.hud()["lab"]
-    assert lab["recordable"] and lab["record_note"] == "" and lab["transferable"]
+    assert lab["recordable"] and lab["transferable"]
 
 
 # Bench ------------------------------------------------------------------------
@@ -587,10 +585,9 @@ def test_window_preview_and_free_start(tmp_path, monkeypatch, shelf, run_log):  
         desk.until(lambda: ui.fall.done, limit=1000)
         desk.do("press", "settle")
         assert ui.state == EDIT and ui.stage.sha256 != stage.sha256 and "안착 완료" in desk.probe["notice"]
-        # What it became can be run by the script, and the record button says why it cannot.
+        # What it became can be run and recorded by the script.
         assert ui.stage.fallen and not ui.stage.problem
-        assert "run" not in desk.probe["disabled"] and "record" in desk.probe["disabled"]
-        assert "기본 방향" in desk.probe["difference"]
+        assert not {"run", "record"} & set(desk.probe["disabled"])
         fits("script on another side")
         desk.do("photo", str(OUT / "another_side.png"))
         desk.do("press", "undo")

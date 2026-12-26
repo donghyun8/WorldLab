@@ -16,7 +16,7 @@ from physics.scene_compile import compile_scene
 from physics.scene_spec import canonical
 from sdk.layout import Reset
 from sdk.manipulator import Manipulator
-from sdk.regrasp import plan, tilted
+from sdk.regrasp import plan, tilted, used
 from sdk.scene_task import check_task
 from sdk.settle import SETTLE, at_rest
 
@@ -171,6 +171,10 @@ class SceneEvaluator(Evaluator):
         self.opened = "home_open_rad" not in r.p  # a grip on another side may open further first
         self.start = {n: r.data.body(n).xpos.copy() for n in r.others}
         self.shift = 0.0
+        self.goal_yaw = r.object_yaw[1]
+        if r.cfg["world"].get("grip"):  # an upright object held by other faces than registered
+            R = tf.rotation(r.cfg["world"]["spec"]["task"]["goal_pose"]["quat_xyzw"])
+            self.goal_yaw = np.arctan2(R[1, 0], R[0, 0])
         self.yaw_error = self.heading_error(r)
         self.free = r.cfg["world"].get("start")  # None for an upright object on the bench
         self.fallen = bool(self.free and self.free["fallen"])
@@ -194,7 +198,7 @@ class SceneEvaluator(Evaluator):
     def heading_error(self, r):
         """Signed heading minus the goal yaw, wrapped to half a turn. Not part of success."""
         R = r.data.body(r.payload).xmat.reshape(3, 3)
-        error = np.arctan2(R[1, 0], R[0, 0]) - r.object_yaw[1]
+        error = np.arctan2(R[1, 0], R[0, 0]) - self.goal_yaw
         return float(np.arctan2(np.sin(error), np.cos(error)))
 
     def before_closing(self, r):
@@ -242,6 +246,7 @@ class PickEnv(gym.Env):
 
     regrasp=True is for the script. A target that lies still on another side is held by the
     vertical faces it has there. Reach and clearance are checked, success is not promised.
+    One grip of sdk.regrasp.survey, or the `grip` of a run log, asks for exactly that one.
     """
 
     metadata: ClassVar[dict] = {"render_modes": []}
@@ -261,9 +266,10 @@ class PickEnv(gym.Env):
             scene = self.layout = canonical(scene)
             if scene["task"] is None:
                 raise ValueError("choose a task target first")
-            self.regrasp = regrasp and tilted(scene)
+            self.grip = regrasp if isinstance(regrasp, dict) else None
+            self.regrasp = bool(self.grip or regrasp and tilted(scene))
             if self.regrasp:
-                plan(scene)
+                plan(scene, self.grip)
             elif scripted:
                 check_task(scene)
             else:
@@ -274,6 +280,7 @@ class PickEnv(gym.Env):
             raise ValueError("invalid horizon")
         self.horizon, self.privileged, self.camera = horizon, privileged, camera
         self.worker = None
+        self.watch = None  # called after every physics tick, must only read
         self.resets = 0
         self.done = True
         lo, hi = np.deg2rad(legacy_scene()["omx"]["limits_deg"][:6]).T
@@ -302,7 +309,7 @@ class PickEnv(gym.Env):
             raise ValueError("use Reset for physics ranges")
         self.seed_used = int(self.np_random.integers(2**63 - 1)) if seed is None else int(seed)
         if self.scene:
-            built = plan(self.scene) if self.regrasp else compile_scene(self.scene, free=not self.scripted)
+            built = plan(self.scene, self.grip) if self.regrasp else compile_scene(self.scene, free=not self.scripted)
             cfg = dict(built.cfg, scene_revision=built.cfg["scene_revision"] + self.resets)
             self.r = r = Manipulator(compiled=replace(built, cfg=cfg), scripted=self.scripted)
         else:
@@ -352,7 +359,7 @@ class PickEnv(gym.Env):
         obj = r.data.body(r.payload)
         R = obj.xmat.reshape(3, 3)
         poses = {b.name: np.r_[b.pose.position_m, b.pose.quat_xyzw] for b in s.bodies}
-        grip = r.cfg["world"].get("start", {}).get("grip")
+        grip = used(r.cfg)
         grasp = obj.xpos + R @ (grip["point_m"] if grip else [0.0, r.grasp.center_y, r.grasp.tcp_z])
         return dict(
             com=obj.xipos.copy(),
@@ -375,7 +382,7 @@ class PickEnv(gym.Env):
         for ref in refs:
             t = r.tick
             r.command(ref[:5], ref[5])
-            r.advance(self.task.tick)
+            r.advance(self.task.tick if self.watch is None else self.watched)
             self.commands.append(
                 dict(action_apply_tick=t, command=ref.tolist(), applied=r.data.ctrl.tolist())
             )
@@ -391,6 +398,10 @@ class PickEnv(gym.Env):
         if self.scene:
             info.update(self.task.report())
         return obs, float(self.task.reason == "placed"), terminated, truncated, info
+
+    def watched(self, r):
+        self.task.tick(r)
+        self.watch(r)
 
     def close(self):
         self.done = True
